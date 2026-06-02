@@ -1,107 +1,132 @@
-# Архитектура P2P VPN DHT
+# Architecture Overview
 
-## Обзор
+## System Design
 
-Приложение создаёт децентрализованную VPN-сеть без центральных серверов.
-Все пиры равноправны, обнаружение происходит через DHT Kademlia.
+P2P VPN is a decentralized VPN application that uses Distributed Hash Table (DHT) and Peer Exchange (PEX) protocols to enable peer-to-peer networking without any central relay servers.
 
-## Сетевой стек
-
-### Уровень 1: Транспорт (UDP)
-- Один UDP-порт (по умолчанию 9876)
-- Все сообщения: DHT, PEX, данные VPN — мультиплексированы через type byte
-- NAT traversal: UDP hole punching через координацию DHT
-
-### Уровень 2: DHT (Kademlia)
-- 256-битное пространство ключей (SHA256 от public key)
-- XOR-метрика для расстояния между узлами
-- K=20 записей в каждом бакете
-- Refresh каждые 60 секунд для активных бакетов
-- Republish каждые 24 часа
-- Операции: PING, STORE, FIND_NODE, FIND_VALUE
-
-### Уровень 3: PEX (Peer Exchange)
-- Каждый подключённый пир периодически отправляет список известных пиров
-- Формат: список (NodeID, IP, Port, LastSeen)
-- Интервал: каждые 30 секунд
-- Дедупликация по NodeID
-
-### Уровень 4: Криптография (Noise IK pattern)
-- Handshake: Noise_IK_25519_ChaChaPoly_SHA256
-- После handshake: ChaCha20-Poly1305 для каждого пакета
-- Replay protection: 64-битные sequence numbers
-- Каждый пир имеет статическую ключевую пару
-
-### Уровень 5: VPN (TUN/Wintun)
-- Wintun driver для Windows
-- Каждый пир получает /24 IP из пула сети
-- IP назначается через DHT: первый байт = hash(network_name) % 254 + 1
-- ARP не нужен — L3 only
-- MTU: 1400 (учитывая overhead шифрования)
-
-## Форматы сообщений
-
-### DHT Messages (type=0x01)
-```
-| Type (1) | Version (1) | MsgType (1) | TxID (16) | Sender NodeID (32) | Payload (var) |
-```
-
-MsgType:
-- 0x01 = PING
-- 0x02 = PONG
-- 0x03 = FIND_NODE
-- 0x04 = NODES
-- 0x05 = STORE
-- 0x06 = FIND_VALUE
-- 0x07 = VALUE
-
-### PEX Messages (type=0x02)
-```
-| Type (1) | PeerCount (2) | [NodeID(32) + IP(16) + Port(2) + LastSeen(4)] * N |
-```
-
-### VPN Data (type=0x03)
-```
-| Type (1) | SeqNum (8) | Nonce (24) | Ciphertext (var) |
-```
-
-Ciphertext содержит IP-пакет после расшифровки.
-
-## Структура проекта
+## Components
 
 ```
-P2pVpnDht/
-├── Core/
-│   ├── Node.cs              — главный класс узла
-│   ├── Config.cs            — конфигурация
-│   └── NetworkName.cs       — хэш имени сети
-├── Dht/
-│   ├── KademliaEngine.cs    — ядро DHT
-│   ├── KBucket.cs           — бакет K-ближайших
-│   ├── NodeRecord.cs        — запись об узле
-│   ├── Distance.cs          — XOR-метрика
-│   └── RoutingTable.cs      — таблица маршрутизации
-├── Pex/
-│   ├── PexManager.cs        — управление PEX
-│   └── PeerInfo.cs          — информация о пире
-├── Crypto/
-│   ├── NoiseHandshake.cs    — Noise IK handshake
-│   ├── CipherSession.cs     — сессия шифрования
-│   └── KeyPair.cs           — Ed25519 ключи
-├── Transport/
-│   ├── UdpTransport.cs      — UDP сокет
-│   ├── MessageParser.cs     — парсинг сообщений
-│   └── Multiplexer.cs       — мультиплексирование типов
-├── Tun/
-│   ├── WintunAdapter.cs     — Wintun адаптер
-│   ├── IpPool.cs            — пул IP-адресов
-│   └── PacketRouter.cs      — маршрутизация пакетов
-└── Program.cs               — точка входа
+┌─────────────────────────────────────────────────────┐
+│           P2P VPN Application (Windows)             │
+└────────────────────┬────────────────────────────────┘
+                     │
+        ┌────────────┼────────────┐
+        │            │            │
+    ┌───▼──┐    ┌───▼───┐   ┌───▼────┐
+    │ DHT  │    │Network│   │Encrypt │
+    │      │    │       │   │        │
+    └──────┘    └───────┘   └────────┘
+        │            │            │
+        └────────────┼────────────┘
+                     │
+        ┌────────────▼────────────┐
+        │   P2P Network (UDP)     │
+        │   NAT Traversal         │
+        └────────────────────────┘
 ```
 
-## Безопасность
+## Protocol Layers
 
-- Все данные шифруются end-to-end
-- Replay attack protection через sequence numbers
-- Sybil resistance: DHT distance metric + rate limiting
-- Нет центрального сервера = нет single point of failure
+### Layer 1: Application
+- WPF UI Dashboard
+- Peer Management
+- Network Statistics
+- Configuration
+
+### Layer 2: VPN Core
+- `P2PVpnController` - Main coordination
+- Session management
+- Encryption negotiation
+- Data routing
+
+### Layer 3: Network Services
+- DHT (Distributed Hash Table)
+  - Kademlia algorithm
+  - Peer discovery
+  - Value storage
+  - Peer exchange (PEX)
+  
+- P2P Network
+  - Peer-to-peer UDP communication
+  - Connection management
+  - Health checks
+  - Peer statistics
+
+### Layer 4: Security
+- Asymmetric encryption (RSA-2048)
+- Symmetric encryption (AES-256-GCM)
+- Digital signatures (SHA-256)
+- Key derivation (HKDF-SHA256)
+
+### Layer 5: Transport
+- UDP protocol
+- NAT hole punching
+- Peer-to-peer direct connection
+- Connection timeout handling
+
+## Kademlia DHT
+
+The Kademlia DHT is organized into 160 k-buckets, one for each bit position in the 160-bit node ID.
+
+### K-Bucket Organization
+- Each bucket holds up to k=20 nodes
+- Nodes are ordered by last-seen time
+- Least recently used nodes can be evicted
+- Distance calculated as XOR metric
+
+### DHT Operations
+
+1. **PING** - Check node availability
+2. **FIND_NODE** - Locate nodes near a target key
+3. **STORE** - Store a value with TTL
+4. **FIND_VALUE** - Retrieve values or providers
+
+## Peer Exchange (PEX)
+
+PEX allows peers to share their peer lists with each other, improving network connectivity and robustness.
+
+### PEX Protocol
+- Message format: version + peer count + peer list
+- Peer serialization: node ID + IP + port + timestamp
+- Max 100 peers per message
+- Periodic peer list updates
+
+## NAT Traversal
+
+The application uses UDP hole punching to establish peer-to-peer connections through NAT firewalls.
+
+### Process
+1. Bootstrap peer connects directly
+2. Node A sends packet to Node B through NAT
+3. Node B receives packet from Node A's source port
+4. NAT learns mapping and allows reverse traffic
+5. Direct P2P connection established
+
+## Security
+
+### Encryption Pipeline
+```
+Plain Data
+    │
+    ├─ AES-256-GCM encrypt (symmetric)
+    │
+    ├─ RSA-2048 encrypt (key, asymmetric)
+    │
+    ├─ Sign with SHA-256
+    │
+    └─ UDP transport
+```
+
+### Configuration
+- K-bucket size: 20 nodes
+- Alpha (concurrent lookups): 3
+- Node ID size: 160 bits (20 bytes)
+- TTL (time-to-live): 3600 seconds
+- Peer timeout: 120 seconds
+- RSA key size: 2048 bits
+- AES key size: 256 bits
+
+## License
+
+MIT
