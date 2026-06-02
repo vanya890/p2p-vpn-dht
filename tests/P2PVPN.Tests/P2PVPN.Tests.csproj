@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <IsTestProject>true</IsTestProject>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="xunit" Version="2.7.0" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.5.6">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/P2PVPN.Core/P2PVPN.Core.csproj" />
+    <ProjectReference Include="../../src/P2PVPN.DHT/P2PVPN.DHT.csproj" />
+    <ProjectReference Include="../../src/P2PVPN.Network/P2PVPN.Network.csproj" />
+    <ProjectReference Include="../../src/P2PVPN.Encryption/P2PVPN.Encryption.csproj" />
+  </ItemGroup>
+
+</Project>
