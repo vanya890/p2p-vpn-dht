@@ -1,0 +1,37 @@
+namespace P2pVpnDht.Core;
+
+/// <summary>
+/// Конфигурация узла P2P VPN.
+/// </summary>
+public sealed record Config
+{
+    /// <summary>Имя VPN-сети (общее для всех пиров одной сети).</summary>
+    public required string NetworkName { get; init; }
+
+    /// <summary>Ed25519 private key в hex (64 байта = 128 hex chars). Если null — генерируется новый.</summary>
+    public string? PrivateKeyHex { get; init; }
+
+    /// <summary>UDP порт для listening (по умолчанию 9876).</summary>
+    public int UdpPort { get; init; } = 9876;
+
+    /// <summary>Bootstrap-пиры в формате "ip:port".</summary>
+    public IReadOnlyList<string> BootstrapPeers { get; init; } = Array.Empty<string>();
+
+    /// <summary>MTU виртуального адаптера (по умолчанию 1400).</summary>
+    public int Mtu { get; init; } = 1400;
+
+    /// <summary>Интервал DHT refresh в секундах (по умолчанию 60).</summary>
+    public int DhtRefreshIntervalSec { get; init; } = 60;
+
+    /// <summary>Интервал PEX broadcast в секундах (по умолчанию 30).</summary>
+    public int PexIntervalSec { get; init; } = 30;
+
+    /// <summary>Максимальное количество пиров в таблице маршрутизации (по умолчанию 200).</summary>
+    public int MaxPeers { get; init; } = 200;
+
+    /// <summary>Таймаут DHT запросов в миллисекундах (по умолчанию 3000).</summary>
+    public int DhtTimeoutMs { get; init; } = 3000;
+
+    /// <summary>Включить логирование отладки.</summary>
+    public bool DebugLogging { get; init; } = false;
+}
