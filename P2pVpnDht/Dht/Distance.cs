@@ -1,0 +1,48 @@
+namespace P2pVpnDht.Dht;
+
+/// <summary>
+/// XOR-метрика для Kademlia.
+/// Расстояние = A XOR B, сравнивается как big-endian integer.
+/// </summary>
+public static class Distance
+{
+    /// <summary>
+    /// Вычисляет XOR-расстояние между двумя NodeID.
+    /// </summary>
+    public static byte[] Xor(byte[] a, byte[] b)
+    {
+        if (a.Length != b.Length)
+            throw new ArgumentException("NodeID lengths must match");
+
+        var result = new byte[a.Length];
+        for (int i = 0; i < a.Length; i++)
+            result[i] = (byte)(a[i] ^ b[i]);
+        return result;
+    }
+
+    /// <summary>
+    /// Сравнивает два расстояния. Возвращает <0 если a < b, 0 если равны, >0 если a > b.
+    /// </summary>
+    public static int Compare(byte[] a, byte[] b)
+    {
+        for (int i = 0; i < Math.Min(a.Length, b.Length); i++)
+        {
+            if (a[i] != b[i])
+                return a[i].CompareTo(b[i]);
+        }
+        return a.Length.CompareTo(b.Length);
+    }
+
+    /// <summary>
+    /// Определяет индекс бакета для расстояния (0 = самый близкий, 255 = самый далёкий).
+    /// </summary>
+    public static int GetBucketIndex(byte[] distance)
+    {
+        for (int i = 0; i < distance.Length; i++)
+        {
+            if (distance[i] != 0)
+                return (i * 8) + (31 - System.Numerics.BitOperations.LeadingZeroCount(distance[i]));
+        }
+        return 0;
+    }
+}
