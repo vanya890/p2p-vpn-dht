@@ -13,22 +13,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- Cryptography -->
-    <PackageReference Include="System.Security.Cryptography" Version="4.3.0" />
-    
-    <!-- Networking -->
-    <PackageReference Include="System.Net.Sockets" Version="4.3.0" />
-    <PackageReference Include="System.Net.Primitives" Version="4.3.0" />
-    
-    <!-- Utilities -->
-    <PackageReference Include="System.CommandLine" Version="2.0.0-beta4.22272.1" />
-    <PackageReference Include="System.Collections.Immutable" Version="8.0.0" />
-    <PackageReference Include="CommunityToolkit.Mvvm" Version="8.2.2" />
-    <PackageReference Include="CommunityToolkit.HighPerformance" Version="8.2.2" />
-    
-    <!-- Logging -->
-    <PackageReference Include="Microsoft.Extensions.Logging" Version="8.0.0" />
-    <PackageReference Include="Microsoft.Extensions.Logging.Console" Version="8.0.0" />
+    <!-- Built-in .NET libraries - no external NuGet packages needed -->
+    <!-- All cryptography, networking, and collections are built-in -->
   </ItemGroup>
 
 </Project>
