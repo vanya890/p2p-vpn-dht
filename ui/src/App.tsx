@@ -31,8 +31,8 @@ export default function App() {
             <>
               <NetworkHeader network={selectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
               <div className="flex items-center gap-1 px-6 pt-3 border-b border-white/5 bg-[#161b28] flex-shrink-0">
-                <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
-                <TabBtn icon={<Activity size={12} />} label="DHT Nodes" count={MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
+                <TabButton icon={<LayoutGrid size={12} />} label="Members" count={selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
+                <TabButton icon={<Activity size={12} />} label="DHT Nodes" count={MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
               </div>
               <div className="flex-1 overflow-auto bg-[#161b28]">
                 {tab === 'peers' && <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />}
@@ -67,7 +67,7 @@ export default function App() {
   );
 }
 
-function TabBtn({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count: number; active: boolean; onClick: () => void }) {
+function TabButton({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count: number; active: boolean; onClick: () => void }) {
   return (
     <button onClick={onClick} className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${active ? 'border-blue-500 text-white' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
       {icon}{label}
