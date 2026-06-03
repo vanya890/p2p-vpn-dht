@@ -9,7 +9,11 @@ interface Props {
   onJoinNetwork: () => void;
 }
 
-const statusDot: Record<NetworkStatus, string> = { online: 'bg-emerald-400', offline: 'bg-gray-400', degraded: 'bg-amber-400' };
+const statusDot: Record<NetworkStatus, string> = {
+  online: 'bg-emerald-400',
+  offline: 'bg-gray-400',
+  degraded: 'bg-amber-400',
+};
 
 export default function Sidebar({ networks, selectedId, onSelect, onCreateNetwork, onJoinNetwork }: Props) {
   return (
