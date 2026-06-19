@@ -154,6 +154,8 @@ public sealed class UiBridge : IDisposable
                 "get_dht" => JsonSerializer.Serialize(GetDhtInfo()),
                 "connect" => HandleConnect(root),
                 "ping" => HandlePing(root),
+                "chat" => HandleChat(root),
+                "share" => HandleShare(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" })
             };
         }
@@ -190,6 +192,34 @@ public sealed class UiBridge : IDisposable
         var ip = root.GetProperty("ip").GetString() ?? "";
         _ = _node.SendDataAsync(ip, new byte[28]);
         return JsonSerializer.Serialize(new { ok = true });
+    }
+
+    private string HandleChat(JsonElement root)
+    {
+        var text = root.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(text))
+            return JsonSerializer.Serialize(new { error = "no text" });
+
+        _ = Task.Run(async () =>
+        {
+            try { await _node.Chat!.SendAsync(text); }
+            catch (Exception ex) { _logger.LogError(ex, "Chat send error"); }
+        });
+        return JsonSerializer.Serialize(new { ok = true, text });
+    }
+
+    private string HandleShare(JsonElement root)
+    {
+        var path = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(path))
+            return JsonSerializer.Serialize(new { error = "no path" });
+
+        _ = Task.Run(async () =>
+        {
+            try { await _node.FileShare!.ShareFileAsync(path); }
+            catch (Exception ex) { _logger.LogError(ex, "Share error"); }
+        });
+        return JsonSerializer.Serialize(new { ok = true, path });
     }
 
     private object GetStatus() => new

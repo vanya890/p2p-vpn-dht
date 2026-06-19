@@ -66,16 +66,9 @@ public sealed class FileShareService
         nameBytes.CopyTo(header, 13);
         hashBytes.CopyTo(header, 13 + nameBytes.Length);
 
-        foreach (var conn in _node.Connections.Values)
-        {
-            try
-            {
-                await _node.SendDataAsync(conn.VirtualIp, header, ct);
-                _logger.LogInformation("Shared file announcement: {Name} ({Size} bytes) -> {Ip}",
-                    fileName, fileInfo.Length, conn.VirtualIp);
-            }
-            catch { }
-        }
+        // Send directly via UDP (not through VPN tunnel)
+        await _node.BroadcastMessageAsync(header, ct);
+        _logger.LogInformation("Shared file announcement: {Name} ({Size} bytes)", fileName, fileInfo.Length);
     }
 
     public async Task SendFileAsync(string virtualIp, string filePath, CancellationToken ct = default)
@@ -114,7 +107,10 @@ public sealed class FileShareService
                 BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(1), chunkIndex);
                 buffer.AsSpan(0, read).CopyTo(packet.AsSpan(5));
 
-                await _node.SendDataAsync(virtualIp, packet, ct);
+                // Send directly via UDP
+                var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
+                if (targetConn != null)
+                    await _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet, ct);
 
                 bytesSent += read;
                 chunkIndex++;
@@ -129,7 +125,9 @@ public sealed class FileShareService
             var donePacket = new byte[5];
             donePacket[0] = 0x07;
             BinaryPrimitives.WriteInt32BigEndian(donePacket.AsSpan(1), chunkIndex);
-            await _node.SendDataAsync(virtualIp, donePacket, ct);
+            var doneTarget = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
+            if (doneTarget != null)
+                await _node.SendMessageToPeerAsync(doneTarget.Record.Endpoint, donePacket, ct);
 
             transfer.Status = TransferStatus.Completed;
             transfer.Progress = 100;
@@ -258,9 +256,10 @@ public sealed class FileShareService
                 _logger.LogInformation("File received: {Name} from {Ip} ({Chunks} chunks, {Size} bytes)",
                     transfer.FileName, senderIp, chunkCount, transfer.BytesReceived);
 
-                Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine($"  [Share] File received: {destPath}");
-                Console.ResetColor();
+        Console.ForegroundColor = ConsoleColor.Green;
+        Console.WriteLine($"  [Share] File received: {destPath}");
+        Console.ResetColor();
+        _logger.LogInformation("File received: {Name} from {Ip}", transfer.FileName, senderIp);
             }
             catch (Exception ex)
             {

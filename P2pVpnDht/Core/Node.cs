@@ -168,6 +168,30 @@ public sealed class Node : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Sends a raw message directly to a peer by UDP (not through VPN tunnel).
+    /// Used for chat, file sharing, and other application-level messages.
+    /// </summary>
+    public async Task SendMessageToPeerAsync(IPEndPoint endpoint, byte[] data, CancellationToken ct = default)
+    {
+        await _transport.SendAsync(endpoint, data, ct);
+    }
+
+    /// <summary>
+    /// Sends a raw message to all connected peers by UDP.
+    /// </summary>
+    public async Task BroadcastMessageAsync(byte[] data, CancellationToken ct = default)
+    {
+        foreach (var conn in _connections.Values)
+        {
+            try
+            {
+                await _transport.SendAsync(conn.Record.Endpoint, data, ct);
+            }
+            catch { }
+        }
+    }
+
     private async Task StartTunAdapter()
     {
         try

@@ -47,17 +47,8 @@ public sealed class ChatService
 
         var payload = SerializeMessage(msg);
 
-        foreach (var conn in _node.Connections.Values)
-        {
-            try
-            {
-                await _node.SendDataAsync(conn.VirtualIp, payload, ct);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogDebug(ex, "Failed to send chat to {Ip}", conn.VirtualIp);
-            }
-        }
+        // Send directly via UDP (not through VPN tunnel)
+        await _node.BroadcastMessageAsync(payload, ct);
 
         _logger.LogInformation("Chat sent: {Text}", text);
     }
@@ -81,6 +72,7 @@ public sealed class ChatService
             Console.WriteLine($"  [Chat] {msg.SenderIp}: {msg.Text}");
             Console.ResetColor();
 
+            _logger.LogInformation("Chat received from {Ip}: {Text}", msg.SenderIp, msg.Text);
             OnMessageReceived?.Invoke(msg);
         }
         catch (Exception ex)
