@@ -1,0 +1,122 @@
+using System.Collections.Concurrent;
+
+namespace P2pVpnDht.Tun;
+
+/// <summary>
+/// Manages virtual IP addresses for peers in a VPN network.
+/// Each network gets a /24 subnet derived from its name hash.
+/// </summary>
+public sealed class IpPool
+{
+    private readonly string _networkName;
+    private readonly byte[] _subnetPrefix;
+    private readonly ConcurrentDictionary<string, string> _assignedIps = new();
+    private int _nextHostByte;
+
+    public IpPool(string networkName)
+    {
+        _networkName = networkName;
+        _subnetPrefix = ComputeSubnet(networkName);
+        _nextHostByte = 2;
+    }
+
+    public string SubnetCidr => $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.0/24";
+    public string SubnetMask => "255.255.255.0";
+
+    /// <summary>
+    /// Assigns a virtual IP to a node based on its NodeId hex string.
+    /// </summary>
+    public string AssignIp(byte[] nodeId)
+    {
+        var key = Convert.ToHexString(nodeId);
+        if (_assignedIps.TryGetValue(key, out var existing))
+            return existing;
+
+        var hostByte = (byte)(_nextHostByte++);
+        if (_nextHostByte > 254) _nextHostByte = 2;
+
+        var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
+        _assignedIps[key] = ip;
+        return ip;
+    }
+
+    /// <summary>
+    /// Assigns an IP based on a string key (e.g., NodeId hex).
+    /// </summary>
+    public string AssignIp(string key)
+    {
+        if (_assignedIps.TryGetValue(key, out var existing))
+            return existing;
+
+        var hostByte = (byte)(_nextHostByte++);
+        if (_nextHostByte > 254) _nextHostByte = 2;
+
+        var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
+        _assignedIps[key] = ip;
+        return ip;
+    }
+
+    /// <summary>
+    /// Gets the IP assigned to a specific NodeId, or null if not assigned.
+    /// </summary>
+    public string? GetIp(byte[] nodeId)
+    {
+        var key = Convert.ToHexString(nodeId);
+        _assignedIps.TryGetValue(key, out var ip);
+        return ip;
+    }
+
+    /// <summary>
+    /// Gets the IP for a key, or null.
+    /// </summary>
+    public string? GetIp(string key)
+    {
+        _assignedIps.TryGetValue(key, out var ip);
+        return ip;
+    }
+
+    /// <summary>
+    /// Releases the IP assigned to a NodeId.
+    /// </summary>
+    public void ReleaseIp(byte[] nodeId)
+    {
+        var key = Convert.ToHexString(nodeId);
+        _assignedIps.TryRemove(key, out _);
+    }
+
+    /// <summary>
+    /// Gets all assigned IPs as (NodeIdKey, IpAddress) pairs.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> GetAllAssigned() => _assignedIps;
+
+    /// <summary>
+    /// Checks if an IP belongs to this pool's subnet.
+    /// </summary>
+    public bool IsInSubnet(string ip)
+    {
+        if (!System.Net.IPAddress.TryParse(ip, out var addr)) return false;
+        var bytes = addr.GetAddressBytes();
+        return bytes[0] == _subnetPrefix[0] &&
+               bytes[1] == _subnetPrefix[1] &&
+               bytes[2] == _subnetPrefix[2];
+    }
+
+    /// <summary>
+    /// Looks up the NodeIdKey by virtual IP.
+    /// </summary>
+    public string? FindKeyByIp(string ip)
+    {
+        foreach (var kv in _assignedIps)
+        {
+            if (kv.Value == ip) return kv.Key;
+        }
+        return null;
+    }
+
+    private static byte[] ComputeSubnet(string networkName)
+    {
+        var hash = System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes(networkName));
+        return new byte[] { 10, hash[0], hash[1] };
+    }
+}

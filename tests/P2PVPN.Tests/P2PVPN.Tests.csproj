@@ -4,6 +4,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <IsTestProject>true</IsTestProject>
     <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,10 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../../src/P2PVPN.Core/P2PVPN.Core.csproj" />
-    <ProjectReference Include="../../src/P2PVPN.DHT/P2PVPN.DHT.csproj" />
-    <ProjectReference Include="../../src/P2PVPN.Network/P2PVPN.Network.csproj" />
-    <ProjectReference Include="../../src/P2PVPN.Encryption/P2PVPN.Encryption.csproj" />
+    <ProjectReference Include="..\..\P2pVpnDht\P2pVpnDht.csproj" />
   </ItemGroup>
 
 </Project>

@@ -28,9 +28,9 @@ public sealed class PexManager
     /// Обрабатывает входящее PEX-сообщение.
     /// Формат: peerCount(2) + [nodeId(32) + ip(16) + port(2) + lastSeen(4)] * N
     /// </summary>
-    public async Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
+    public Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
     {
-        if (payload.Length < 2) return;
+        if (payload.Length < 2) return Task.CompletedTask;
 
         var count = BinaryPrimitives.ReadUInt16BigEndian(payload);
         var offset = 2;
@@ -66,6 +66,8 @@ public sealed class PexManager
 
         if (newPeers > 0)
             _logger.LogInformation("PEX: {Count} new peers from {Remote}", newPeers, remote);
+
+        return Task.CompletedTask;
     }
 
     /// <summary>

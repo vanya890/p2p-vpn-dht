@@ -7,7 +7,7 @@ using P2pVpnDht.Transport;
 namespace P2pVpnDht.Dht;
 
 /// <summary>
-/// Ядро DHT Kademlia. Реализует PING, PONG, FIND_NODE, NODES.
+/// Kademlia DHT engine. PING, PONG, FIND_NODE, NODES.
 /// </summary>
 public sealed class KademliaEngine
 {
@@ -32,6 +32,8 @@ public sealed class KademliaEngine
         _logger = logger;
         _table = new RoutingTable(nodeId, 20);
     }
+
+    public int PeerCount => _table.TotalCount;
 
     public async Task BootstrapAsync(IPEndPoint bootstrap, CancellationToken ct)
     {
@@ -72,6 +74,21 @@ public sealed class KademliaEngine
                 HandleNodes(txid, payload[49..]);
                 break;
         }
+    }
+
+    public async Task FindNodeAsync(byte[] targetNodeId, CancellationToken ct)
+    {
+        var closest = _table.FindNearest(targetNodeId, 20);
+        foreach (var node in closest)
+        {
+            await SendFindNodeAsync(node.Endpoint, targetNodeId, ct);
+        }
+    }
+
+    public NodeRecord? FindNodeRecord(byte[] nodeId)
+    {
+        return _table.FindNearest(nodeId, 1)
+            .FirstOrDefault(n => n.NodeId.AsSpan().SequenceEqual(nodeId));
     }
 
     public async Task RefreshAsync(CancellationToken ct)

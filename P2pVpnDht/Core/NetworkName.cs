@@ -34,7 +34,7 @@ public static class NetworkName
     {
         // Берём последний байт NodeID, гарантируем 1-254
         var b = nodeId[^1];
-        return (byte)Math.Max(1, Math.Min(254, b));
+        return (byte)Math.Max(1, Math.Min(254, (int)b));
     }
 
     /// <summary>

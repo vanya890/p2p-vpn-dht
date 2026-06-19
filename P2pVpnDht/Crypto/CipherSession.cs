@@ -1,9 +1,7 @@
+using System.Security.Cryptography;
+
 namespace P2pVpnDht.Crypto;
 
-/// <summary>
-/// Сессия шифрования на базе Noise Protocol (IK pattern).
-/// ChaCha20-Poly1305 для шифрования данных.
-/// </summary>
 public sealed class CipherSession
 {
     private readonly byte[] _sendKey;
@@ -21,54 +19,62 @@ public sealed class CipherSession
         _recvKey = recvKey;
     }
 
-    /// <summary>
-    /// Шифрует пакет. Формат: seqNum(8) + nonce(24) + ciphertext.
-    /// </summary>
     public byte[] Encrypt(ReadOnlySpan<byte> plaintext)
     {
         lock (_sendLock)
         {
             var seq = _sendSeq++;
-            var nonce = BuildNonce(seq);
+            var nonce = new byte[12];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(nonce, seq);
 
-            // ChaCha20-Poly1305 encrypt
-            var ciphertext = SecretAeadChaCha20Poly1305.Encrypt(plaintext, nonce, _sendKey);
+            var ciphertext = new byte[plaintext.Length];
+            var tag = new byte[16];
 
-            var result = new byte[8 + 24 + ciphertext.Length];
+            using var aes = new AesGcm(_sendKey, 16);
+            aes.Encrypt(nonce, plaintext, ciphertext, tag);
+
+            var result = new byte[8 + 12 + 16 + ciphertext.Length];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(result, seq);
             nonce.CopyTo(result.AsMemory(8));
-            ciphertext.CopyTo(result.AsMemory(32));
+            tag.CopyTo(result.AsMemory(20));
+            ciphertext.CopyTo(result.AsMemory(36));
             return result;
         }
     }
 
-    /// <summary>
-    /// Расшифровывает пакет. Проверяет sequence number для replay protection.
-    /// </summary>
     public byte[] Decrypt(ReadOnlySpan<byte> encrypted)
     {
-        if (encrypted.Length < 32)
+        if (encrypted.Length < 36)
             throw new ArgumentException("Encrypted data too short");
 
         lock (_recvLock)
         {
             var seq = System.Buffers.Binary.BinaryPrimitives.ReadUInt64BigEndian(encrypted);
-            var nonce = encrypted.Slice(8, 24);
-            var ciphertext = encrypted.Slice(32);
+            var nonce = encrypted.Slice(8, 12);
+            var tag = encrypted.Slice(20, 16);
+            var ciphertext = encrypted.Slice(36);
 
-            // Replay protection
-            if (seq <= _recvSeq)
+            if (seq < _recvSeq)
                 throw new InvalidOperationException("Replay detected or out-of-order");
 
-            _recvSeq = seq;
-            return SecretAeadChaCha20Poly1305.Decrypt(ciphertext, nonce, _recvKey);
+            _recvSeq = seq + 1;
+
+            var plaintext = new byte[ciphertext.Length];
+            using var aes = new AesGcm(_recvKey, 16);
+            aes.Decrypt(nonce, ciphertext, tag, plaintext);
+            return plaintext;
         }
     }
 
-    private static byte[] BuildNonce(ulong seq)
+    public static void DeriveKeys(byte[] sharedSecret, out byte[] sendKey, out byte[] recvKey)
     {
-        var nonce = new byte[24];
-        System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(nonce, seq);
-        return nonce;
+        sendKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, 32, salt: null, info: "p2p-vpn-send"u8.ToArray());
+        recvKey = HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, 32, salt: null, info: "p2p-vpn-recv"u8.ToArray());
+    }
+
+    public static CipherSession FromSharedSecret(byte[] sharedSecret, bool initiator)
+    {
+        DeriveKeys(sharedSecret, out var key1, out var key2);
+        return initiator ? new CipherSession(key1, key2) : new CipherSession(key2, key1);
     }
 }
