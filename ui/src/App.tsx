@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAppState } from './hooks/useAppState';
+import { useBackend, backendPeersToFrontend, backendDhtToFrontend } from './hooks/useBackend';
 import Titlebar from './components/Titlebar';
 import Sidebar from './components/Sidebar';
 import NetworkHeader from './components/NetworkHeader';
@@ -10,20 +11,43 @@ import DHTPanel from './components/DHTPanel';
 import LogPanel from './components/LogPanel';
 import StatsBar from './components/StatsBar';
 import { MOCK_DHT_NODES } from './data/mockData';
-import { LayoutGrid, Activity, ChevronRight, ChevronDown } from 'lucide-react';
+import { LayoutGrid, Activity, ChevronRight, ChevronDown, Wifi, WifiOff } from 'lucide-react';
 
 type Tab = 'peers' | 'dht';
 
 export default function App() {
-  const { networks, selectedNetwork, selectedNetworkId, setSelectedNetworkId, settings, stats, logs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
+  const { networks, selectedNetwork, selectedNetworkId, setSelectedNetworkId, settings, stats, logs: mockLogs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
+  const backend = useBackend();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('peers');
   const [logExpanded, setLogExpanded] = useState(true);
-  const totalConnected = networks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
+
+  const useRealBackend = backend.connected;
+  const totalConnected = backend.connected ? backend.peers.length : networks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
+  const displayLogs = useRealBackend ? [...backend.logs, ...mockLogs].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime()).slice(0, 200) : mockLogs;
+
+  useEffect(() => {
+    if (useRealBackend && backend.status && selectedNetwork) {
+      backend.addLog('info', `Backend connected: ${backend.status.nodeId}`, 'SYSTEM');
+    }
+  }, [useRealBackend]);
 
   return (
     <div className="h-screen flex flex-col bg-[#131826] overflow-hidden">
       <Titlebar settings={settings} onOpenSettings={() => setSettingsOpen(true)} connectionCount={totalConnected} />
+      {useRealBackend && (
+        <div className="flex items-center gap-2 px-4 py-1.5 bg-green-500/10 border-b border-green-500/20">
+          <Wifi size={12} className="text-green-400" />
+          <span className="text-[10px] text-green-400 font-medium">Connected to P2P VPN backend</span>
+          <span className="text-[10px] text-green-300/60">NodeId: {backend.status?.nodeId} | IP: {backend.status?.virtualIp} | DHT: {backend.status?.dhtCount} peers</span>
+        </div>
+      )}
+      {!useRealBackend && (
+        <div className="flex items-center gap-2 px-4 py-1.5 bg-yellow-500/10 border-b border-yellow-500/20">
+          <WifiOff size={12} className="text-yellow-400" />
+          <span className="text-[10px] text-yellow-400 font-medium">Backend offline - running in demo mode</span>
+        </div>
+      )}
       <div className="flex flex-1 min-h-0">
         <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
         <main className="flex-1 flex flex-col min-w-0">
@@ -31,20 +55,28 @@ export default function App() {
             <>
               <NetworkHeader network={selectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
               <div className="flex items-center gap-1 px-6 pt-3 border-b border-white/5 bg-[#161b28] flex-shrink-0">
-                <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
-                <TabBtn icon={<Activity size={12} />} label="DHT Nodes" count={MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
+                <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={useRealBackend ? backend.peers.length : selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
+                <TabBtn icon={<Activity size={12} />} label="DHT Nodes" count={useRealBackend ? backend.dhtNodes.length : MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
               </div>
               <div className="flex-1 overflow-auto bg-[#161b28]">
-                {tab === 'peers' && <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />}
-                {tab === 'dht' && <div className="p-4"><DHTPanel nodes={MOCK_DHT_NODES} /></div>}
+                {tab === 'peers' && (
+                  useRealBackend
+                    ? <PeerTable peers={backendPeersToFrontend(backend.peers)} myVirtualIp={backend.status?.virtualIp ?? ''} onToggle={() => {}} onDelete={() => {}} />
+                    : <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />
+                )}
+                {tab === 'dht' && (
+                  useRealBackend
+                    ? <div className="p-4"><DHTPanel nodes={backendDhtToFrontend(backend.dhtNodes)} /></div>
+                    : <div className="p-4"><DHTPanel nodes={MOCK_DHT_NODES} /></div>
+                )}
               </div>
               <div className="flex-shrink-0 border-t border-white/5">
                 <button onClick={() => setLogExpanded(v => !v)} className="w-full flex items-center gap-2 px-4 py-2 bg-[#111520] hover:bg-[#13182a] transition-colors text-left">
                   {logExpanded ? <ChevronDown size={11} className="text-gray-500" /> : <ChevronRight size={11} className="text-gray-500" />}
                   <span className="text-[10px] uppercase tracking-widest text-gray-500 font-semibold">System Log</span>
-                  <span className="text-[10px] bg-white/5 text-gray-500 px-1.5 py-0.5 rounded">{logs.length}</span>
+                  <span className="text-[10px] bg-white/5 text-gray-500 px-1.5 py-0.5 rounded">{displayLogs.length}</span>
                 </button>
-                {logExpanded && <LogPanel logs={[...logs].reverse()} onClear={() => addLog('info', 'Log cleared', 'UI')} />}
+                {logExpanded && <LogPanel logs={displayLogs} onClear={() => backend.addLog('info', 'Log cleared', 'UI')} />}
               </div>
               <StatsBar stats={stats} />
             </>
