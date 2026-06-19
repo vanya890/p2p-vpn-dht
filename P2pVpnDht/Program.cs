@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Console;
 using P2pVpnDht.Bridge;
 using P2pVpnDht.Core;
 using P2pVpnDht.Logging;
+using P2pVpnDht.SystemTray;
 
 namespace P2pVpnDht;
 
@@ -13,7 +14,9 @@ class Program
     private static Node? _node;
     private static UiBridge? _bridge;
     private static FileLoggerProvider? _fileLogger;
+    private static TrayIcon? _tray;
     private static CancellationTokenSource _cts = new();
+    private static bool _trayMode;
 
     static async Task Main(string[] args)
     {
@@ -89,7 +92,34 @@ class Program
             Console.WriteLine();
         }
 
+        // Start system tray icon if --tray or --minimize
+        if (_trayMode)
+        {
+            _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
+            _tray.OnShowConsole += () => { };
+            _tray.OnExit += () => _cts.Cancel();
+            _tray.UpdateStatus();
+            Console.ForegroundColor = ConsoleColor.DarkCyan;
+            Console.WriteLine($"  System tray active. Double-click tray icon to open console.");
+            Console.ResetColor();
+        }
+
         _ = StatusLoopAsync(_cts.Token);
+
+        if (_trayMode)
+        {
+            // In tray mode, run a WinForms message loop for the tray icon
+            _ = Task.Run(() =>
+            {
+                var cts = _cts;
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Windows.Forms.Application.DoEvents();
+                    System.Threading.Thread.Sleep(50);
+                }
+            });
+        }
+
         await RunCliAsync(_cts.Token);
     }
 
@@ -138,6 +168,9 @@ class Program
                     break;
                 case "--defaults":
                     useDefaults = true;
+                    break;
+                case "--tray":
+                    _trayMode = true;
                     break;
             }
         }
@@ -297,6 +330,8 @@ class Program
 
         if (_bridge != null)
             _bridge.Dispose();
+        if (_tray != null)
+            _tray.Dispose();
         if (_node != null)
             await _node.StopAsync();
         _fileLogger?.Dispose();
@@ -473,6 +508,7 @@ class Program
             try
             {
                 await Task.Delay(30000, ct);
+                _tray?.UpdateStatus();
                 if (_node != null && _node.PeerCount > 0)
                 {
                     var conns = _node.Connections;
