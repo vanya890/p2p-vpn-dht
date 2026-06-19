@@ -1,0 +1,212 @@
+using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using Microsoft.Extensions.Logging;
+
+namespace P2pVpnDht.Transport;
+
+/// <summary>
+/// STUN client for NAT traversal. Discovers external IP and port mapping.
+/// Supports RFC 5389 STUN binding requests.
+/// </summary>
+public sealed class StunClient : IDisposable
+{
+    private readonly ILogger _logger;
+    private readonly UdpClient _udp;
+    private bool _disposed;
+
+    private static readonly IPAddress[] StunServers = new[]
+    {
+        IPAddress.Parse("149.154.159.36"),   // Telegram STUN
+        IPAddress.Parse("149.154.167.91"),   // Telegram STUN 2
+        IPAddress.Parse("64.233.160.0"),     // Google STUN (may fail)
+    };
+
+    private const int StunPort = 3478;
+
+    public StunClient(ILogger logger)
+    {
+        _logger = logger;
+        _udp = new UdpClient(0);
+    }
+
+    /// <summary>
+    /// Discovers external IP:port as seen by STUN server.
+    /// Returns null if all STUN servers fail.
+    /// </summary>
+    public async Task<IPEndPoint?> DiscoverExternalEndpointAsync(CancellationToken ct = default)
+    {
+        foreach (var server in StunServers)
+        {
+            try
+            {
+                var result = await QueryStunAsync(new IPEndPoint(server, StunPort), ct);
+                if (result != null)
+                {
+                    _logger.LogInformation("STUN discovered: {External}", result);
+                    return result;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "STUN query to {Server} failed", server);
+            }
+        }
+
+        _logger.LogWarning("All STUN servers failed");
+        return null;
+    }
+
+    /// <summary>
+    /// Attempts UDP hole punching to a remote peer.
+    /// Both peers send packets to each other simultaneously.
+    /// Returns the external endpoint if hole punching succeeds.
+    /// </summary>
+    public async Task<bool> HolePunchAsync(IPEndPoint remoteExternal, IPEndPoint remoteLocal, CancellationToken ct = default)
+    {
+        var punchPacket = new byte[8];
+        BinaryPrimitives.WriteInt32BigEndian(punchPacket, 0x50554E43); // "PUNC"
+
+        var sentCount = 0;
+        var receivedCount = 0;
+
+        // Send to both external and local addresses
+        var targets = new[] { remoteExternal, remoteLocal }.Distinct().ToList();
+
+        for (int attempt = 0; attempt < 10 && !ct.IsCancellationRequested; attempt++)
+        {
+            foreach (var target in targets)
+            {
+                try
+                {
+                    await _udp.SendAsync(punchPacket, punchPacket.Length, target);
+                    sentCount++;
+                }
+                catch { }
+            }
+
+            try
+            {
+                if (_udp.Available > 0)
+                {
+                    var result = await _udp.ReceiveAsync(ct);
+                    if (result.Buffer.Length >= 4)
+                    {
+                        var magic = BinaryPrimitives.ReadInt32BigEndian(result.Buffer);
+                        if (magic == 0x50554E43)
+                        {
+                            _logger.LogInformation("Hole punch succeeded with {Remote}", result.RemoteEndPoint);
+                            return true;
+                        }
+                    }
+                    receivedCount++;
+                }
+            }
+            catch { }
+
+            await Task.Delay(200, ct);
+        }
+
+        _logger.LogDebug("Hole punch completed: sent={Sent}, received={Received}", sentCount, receivedCount);
+        return receivedCount > 0;
+    }
+
+    private async Task<IPEndPoint?> QueryStunAsync(IPEndPoint server, CancellationToken ct)
+    {
+        // STUN Binding Request (RFC 5389)
+        var request = new byte[20];
+        BinaryPrimitives.WriteUInt16BigEndian(request, 0x0101); // Binding Request
+        BinaryPrimitives.WriteUInt16BigEndian(request[2..], 0x0008); // Message length = 8
+        BinaryPrimitives.WriteInt32BigEndian(request[4..], 0x2112A442); // Magic cookie
+        var txId = new byte[12];
+        RandomNumberGenerator.Fill(txId);
+        txId.CopyTo(request, 8);
+
+        // XOR-MAPPED-ADDRESS attribute
+        var xorAttr = new byte[12];
+        BinaryPrimitives.WriteUInt16BigEndian(xorAttr, 0x0020); // XOR-MAPPED-ADDRESS
+        BinaryPrimitives.WriteUInt16BigEndian(xorAttr[2..], 0x0008); // Length = 8
+        xorAttr[4] = 0x00; // Reserved
+        xorAttr[5] = 0x01; // IPv4
+
+        _udp.Client.ReceiveTimeout = 3000;
+        await _udp.SendAsync(request, request.Length, server.Address.ToString(), server.Port);
+
+        using var timeoutCts = new CancellationTokenSource(3000);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
+
+        var result = await _udp.ReceiveAsync(linkedCts.Token);
+
+        if (result.Buffer.Length < 20) return null;
+
+        var msgType = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer);
+        if (msgType != 0x0101) return null; // Not a Binding Response
+
+        // Parse XOR-MAPPED-ADDRESS from response
+        var offset = 20;
+        while (offset + 4 <= result.Buffer.Length)
+        {
+            var attrType = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[offset..]);
+            var attrLen = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[(offset + 2)..]);
+            offset += 4;
+
+            if (attrType == 0x0020 && attrLen >= 8) // XOR-MAPPED-ADDRESS
+            {
+                var family = result.Buffer[offset + 1];
+                if (family == 0x01) // IPv4
+                {
+                    var port = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[(offset + 2)..]);
+                    port ^= 0x2112; // XOR with magic cookie
+                    var ip = new byte[4];
+                    for (int i = 0; i < 4; i++)
+                        ip[i] = (byte)(result.Buffer[offset + 4 + i] ^ request[i + 4]);
+
+                    return new IPEndPoint(new IPAddress(ip), port);
+                }
+            }
+
+            offset += (attrLen + 3) & ~3; // Align to 4 bytes
+        }
+
+        return null;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _udp.Dispose();
+    }
+}
+
+/// <summary>
+/// Manages NAT traversal coordination between peers.
+/// </summary>
+public sealed class NatTraversal
+{
+    private readonly StunClient _stun;
+    private readonly UdpTransport _transport;
+    private readonly ILogger _logger;
+    private IPEndPoint? _externalEndpoint;
+
+    public IPEndPoint? ExternalEndpoint => _externalEndpoint;
+
+    public NatTraversal(UdpTransport transport, ILogger logger)
+    {
+        _transport = transport;
+        _logger = logger;
+        _stun = new StunClient(logger);
+    }
+
+    public async Task<IPEndPoint?> DiscoverExternalAsync(CancellationToken ct = default)
+    {
+        _externalEndpoint = await _stun.DiscoverExternalEndpointAsync(ct);
+        return _externalEndpoint;
+    }
+
+    public async Task<bool> TryConnectAsync(IPEndPoint remoteExternal, IPEndPoint remoteLocal, CancellationToken ct = default)
+    {
+        return await _stun.HolePunchAsync(remoteExternal, remoteLocal, ct);
+    }
+}

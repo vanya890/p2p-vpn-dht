@@ -25,6 +25,8 @@ public sealed class Node : IAsyncDisposable
     private readonly Dictionary<string, string> _ipToNodeId = new();
     private readonly Dictionary<string, CipherSession> _cipherSessions = new();
     private readonly object _connLock = new();
+    private Features.ChatService? _chatService;
+    private Features.FileShareService? _fileService;
 
     private WintunAdapter? _tun;
     private FallbackTunAdapter? _fallbackTun;
@@ -41,6 +43,8 @@ public sealed class Node : IAsyncDisposable
     public IpPool IpPool => _ipPool;
     public KademliaEngine Dht => _dht;
     public Config Config => _config;
+    public Features.ChatService? Chat => _chatService;
+    public Features.FileShareService? FileShare => _fileService;
 
     public event Action<PeerConnection>? OnPeerConnected;
     public event Action<string>? OnPeerDisconnected;
@@ -94,6 +98,11 @@ public sealed class Node : IAsyncDisposable
         }
 
         await StartTunAdapter();
+
+        if (_config.EnableChat)
+            _chatService = new Features.ChatService(this, _logger);
+        if (_config.EnableFileSharing)
+            _fileService = new Features.FileShareService(this, _logger);
 
         _dhtRefreshTask = Task.Run(() => DhtRefreshLoopAsync(), _cts.Token);
         _pexBroadcastTask = Task.Run(() => PexBroadcastLoopAsync(), _cts.Token);
@@ -238,8 +247,13 @@ public sealed class Node : IAsyncDisposable
             case 0x01: await _dht.HandleMessageAsync(remote, payload); break;
             case 0x02: await _pex.HandleMessageAsync(remote, payload); break;
             case 0x03: await HandleVpnDataAsync(remote, payload); break;
+            case 0x04: _chatService?.HandleMessage(data); break;
+            case 0x05:
+            case 0x06:
+            case 0x07: _fileService?.HandleMessage(data, remote.ToString()); break;
             case 0x10: await HandleHandshakeInitAsync(remote, payload); break;
             case 0x11: await HandleHandshakeResponseAsync(remote, payload); break;
+            case 0x20: HandleNatPing(remote, payload); break;
         }
     }
 
@@ -336,6 +350,19 @@ public sealed class Node : IAsyncDisposable
         await _transport.SendAsync(remote, msg, ct);
 
         _logger.LogInformation("Initiated handshake with {Remote}", remote);
+    }
+
+    private void HandleNatPing(IPEndPoint remote, byte[] payload)
+    {
+        // NAT ping: respond with pong (0x21) so remote can learn our endpoint
+        _logger.LogDebug("NAT ping from {Remote}", remote);
+        _ = Task.Run(async () =>
+        {
+            var pong = new byte[1 + payload.Length];
+            pong[0] = 0x21;
+            payload.CopyTo(pong, 1);
+            try { await _transport.SendAsync(remote, pong, _cts.Token); } catch { }
+        });
     }
 
     private async Task DhtRefreshLoopAsync()

@@ -34,4 +34,16 @@ public sealed record Config
 
     /// <summary>Включить логирование отладки.</summary>
     public bool DebugLogging { get; init; } = false;
+
+    /// <summary>Включить автоматическое обнаружение NAT (STUN).</summary>
+    public bool EnableNatTraversal { get; init; } = true;
+
+    /// <summary>Включить шифрование VPN-трафика.</summary>
+    public bool EnableEncryption { get; init; } = true;
+
+    /// <summary>Включить встроенный чат.</summary>
+    public bool EnableChat { get; init; } = true;
+
+    /// <summary>Включить обмен файлами.</summary>
+    public bool EnableFileSharing { get; init; } = true;
 }

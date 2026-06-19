@@ -233,6 +233,50 @@ class Program
                         PersistentConfig.Save(_node!.Config);
                         Console.WriteLine("  Config saved.");
                         break;
+                    case "chat":
+                        if (parts.Length > 1 && _node?.Chat != null)
+                        {
+                            var text = string.Join(' ', parts[1..]);
+                            await _node.Chat.SendAsync(text, ct);
+                        }
+                        else
+                            Console.WriteLine("  Usage: chat <message>");
+                        break;
+                    case "share":
+                        if (parts.Length > 1 && _node?.FileShare != null)
+                        {
+                            await _node.FileShare.ShareFileAsync(parts[1], ct);
+                        }
+                        else
+                            Console.WriteLine("  Usage: share <filepath>");
+                        break;
+                    case "send":
+                        if (parts.Length >= 3 && _node?.FileShare != null)
+                        {
+                            await _node.FileShare.SendFileAsync(parts[1], parts[2], ct);
+                        }
+                        else
+                            Console.WriteLine("  Usage: send <virtual_ip> <filepath>");
+                        break;
+                    case "history":
+                        if (_node?.Chat != null)
+                        {
+                            foreach (var msg in _node.Chat.History.TakeLast(20))
+                                Console.WriteLine($"  [{msg.Timestamp:HH:mm:ss}] {msg.SenderIp}: {msg.Text}");
+                        }
+                        break;
+                    case "logs":
+                        var logDir = _fileLogger?.LogDirectory ?? "N/A";
+                        Console.WriteLine($"  Log directory: {logDir}");
+                        if (Directory.Exists(logDir))
+                        {
+                            foreach (var f in Directory.GetFiles(logDir, "*.log").OrderByDescending(f => f).Take(10))
+                            {
+                                var fi = new FileInfo(f);
+                                Console.WriteLine($"    {fi.Name} ({fi.Length} bytes)");
+                            }
+                        }
+                        break;
                     case "quit":
                     case "exit":
                         _cts.Cancel();
@@ -268,8 +312,13 @@ class Program
         Console.WriteLine("  connect <ip:port>   Connect to a peer");
         Console.WriteLine("  ping <virtual_ip>   Ping a peer over VPN");
         Console.WriteLine("  network [name]      Show/change network");
+        Console.WriteLine("  chat <message>      Send chat message to all peers");
+        Console.WriteLine("  share <filepath>    Share a file with all peers");
+        Console.WriteLine("  send <ip> <file>    Send file to specific peer");
+        Console.WriteLine("  history             Show chat history");
         Console.WriteLine("  stats               Show network statistics");
         Console.WriteLine("  key                 Show cryptographic keys");
+        Console.WriteLine("  logs                Show log files");
         Console.WriteLine("  save                Save current config");
         Console.WriteLine("  clear               Clear screen");
         Console.WriteLine("  quit                Exit");
