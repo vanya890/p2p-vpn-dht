@@ -17,7 +17,7 @@ public sealed class IpPool
     {
         _networkName = networkName;
         _subnetPrefix = ComputeSubnet(networkName);
-        _nextHostByte = 2;
+        _nextHostByte = Random.Shared.Next(2, 200);
     }
 
     public string SubnetCidr => $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.0/24";
