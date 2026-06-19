@@ -63,7 +63,7 @@ public sealed class WintunAdapter : IDisposable
 
         ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
 
-        uint sessionCapacity = 256;
+        uint sessionCapacity = 262144; // 256KB minimum ring buffer
         _sessionHandle = WinTunNative.WintunStartSession(_adapterHandle, sessionCapacity);
         if (_sessionHandle == IntPtr.Zero)
         {
