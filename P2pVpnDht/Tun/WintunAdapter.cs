@@ -1,12 +1,13 @@
 using System.Net;
-using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using TunnelForge.WinTun;
+using TunnelForge.WinTun.Structs;
 
 namespace P2pVpnDht.Tun;
 
 /// <summary>
-/// Wintun TUN adapter for Windows. P/Invoke wrapper around wintun.dll.
+/// Wintun TUN adapter using TunnelForge.WinTun managed wrapper.
 /// Creates a virtual network interface for routing IP packets.
 /// </summary>
 public sealed class WintunAdapter : IDisposable
@@ -17,52 +18,16 @@ public sealed class WintunAdapter : IDisposable
     private readonly int _mtu;
     private readonly ILogger _logger;
 
-    private IntPtr _adapterHandle;
-    private IntPtr _sessionHandle;
+    private IntPtr _adapterHandle = IntPtr.Zero;
+    private IntPtr _sessionHandle = IntPtr.Zero;
+    private IntPtr _readWaitEvent = IntPtr.Zero;
     private bool _disposed;
-    private Task? _receiveLoop;
     private CancellationTokenSource? _cts;
-
-    public const int DefaultMtu = 1420;
+    private Task? _receiveLoop;
 
     public Func<byte[], ValueTask>? OnPacketReceived { get; set; }
 
-    [DllImport("wintun.dll", EntryPoint = "WintunCreateAdapter", CallingConvention = CallingConvention.StdCall)]
-    private static extern IntPtr WintunCreateAdapter(
-        [MarshalAs(UnmanagedType.LPWStr)] string name,
-        [MarshalAs(UnmanagedType.LPWStr)] string tunnelType,
-        IntPtr reg);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunStartAdapter", CallingConvention = CallingConvention.StdCall)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool WintunStartAdapter(IntPtr adapter);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunStopAdapter", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunStopAdapter(IntPtr adapter);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunFreeAdapter", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunFreeAdapter(IntPtr adapter);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunStartSession", CallingConvention = CallingConvention.StdCall)]
-    private static extern IntPtr WintunStartSession(IntPtr adapter, uint capacity);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunEndSession", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunEndSession(IntPtr session);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunReceivePacket", CallingConvention = CallingConvention.StdCall)]
-    private static extern IntPtr WintunReceivePacket(IntPtr session, out uint packetSize);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunReleaseReceivePacket", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunReleaseReceivePacket(IntPtr session, IntPtr packet);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunAllocateSendPacket", CallingConvention = CallingConvention.StdCall)]
-    private static extern IntPtr WintunAllocateSendPacket(IntPtr session, uint packetSize);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunSendPacket", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunSendPacket(IntPtr session, IntPtr packet);
-
-    [DllImport("wintun.dll", EntryPoint = "WintunGetAdapterLuid", CallingConvention = CallingConvention.StdCall)]
-    private static extern void WintunGetAdapterLuid(IntPtr adapter, out long luid);
+    public const int DefaultMtu = 1420;
 
     public WintunAdapter(string adapterName, string ipAddress, string subnetMask, int mtu, ILogger logger)
     {
@@ -71,39 +36,44 @@ public sealed class WintunAdapter : IDisposable
         _subnetMask = subnetMask;
         _mtu = mtu;
         _logger = logger;
+
+        WinTunNative.WintunSetLogger((level, timestamp, message) =>
+        {
+            var logLevel = level switch
+            {
+                WINTUN_LOGGER_LEVEL.WINTUN_LOG_WARN => LogLevel.Warning,
+                WINTUN_LOGGER_LEVEL.WINTUN_LOG_ERR => LogLevel.Error,
+                _ => LogLevel.Debug
+            };
+            _logger.Log(logLevel, "Wintun: {Message}", message);
+        });
     }
 
     public Task StartAsync(CancellationToken ct = default)
     {
         _logger.LogInformation("Creating Wintun adapter: {Name}", _adapterName);
 
-        _adapterHandle = WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
+        _adapterHandle = WinTunNative.WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
         if (_adapterHandle == IntPtr.Zero)
         {
-            _logger.LogWarning("wintun.dll not found or failed. Running in TUN-less mode.");
-            return Task.CompletedTask;
-        }
-
-        if (!WintunStartAdapter(_adapterHandle))
-        {
-            _logger.LogError("Failed to start Wintun adapter");
-            WintunFreeAdapter(_adapterHandle);
-            _adapterHandle = IntPtr.Zero;
+            var error = Marshal.GetLastWin32Error();
+            _logger.LogWarning("WintunCreateAdapter failed (error {Error}). Running in TUN-less mode.", error);
             return Task.CompletedTask;
         }
 
         ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
 
         uint sessionCapacity = 256;
-        _sessionHandle = WintunStartSession(_adapterHandle, sessionCapacity);
+        _sessionHandle = WinTunNative.WintunStartSession(_adapterHandle, sessionCapacity);
         if (_sessionHandle == IntPtr.Zero)
         {
             _logger.LogError("Failed to start Wintun session");
-            WintunStopAdapter(_adapterHandle);
-            WintunFreeAdapter(_adapterHandle);
+            WinTunNative.WintunCloseAdapter(_adapterHandle);
             _adapterHandle = IntPtr.Zero;
             return Task.CompletedTask;
         }
+
+        _readWaitEvent = WinTunNative.WintunGetReadWaitEvent(_sessionHandle);
 
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _receiveLoop = Task.Run(() => ReceiveLoopAsync(_cts.Token), ct);
@@ -118,20 +88,21 @@ public sealed class WintunAdapter : IDisposable
         {
             await _cts.CancelAsync();
             if (_receiveLoop != null)
-                await _receiveLoop;
+            {
+                try { await _receiveLoop; } catch { }
+            }
             _cts.Dispose();
         }
 
         if (_sessionHandle != IntPtr.Zero)
         {
-            WintunEndSession(_sessionHandle);
+            WinTunNative.WintunEndSession(_sessionHandle);
             _sessionHandle = IntPtr.Zero;
         }
 
         if (_adapterHandle != IntPtr.Zero)
         {
-            WintunStopAdapter(_adapterHandle);
-            WintunFreeAdapter(_adapterHandle);
+            WinTunNative.WintunCloseAdapter(_adapterHandle);
             _adapterHandle = IntPtr.Zero;
         }
 
@@ -144,48 +115,49 @@ public sealed class WintunAdapter : IDisposable
 
         await Task.Run(() =>
         {
-            var ptr = WintunAllocateSendPacket(_sessionHandle, (uint)packet.Length);
+            var ptr = WinTunNative.WintunAllocateSendPacket(_sessionHandle, (uint)packet.Length);
             if (ptr != IntPtr.Zero)
             {
                 Marshal.Copy(packet, 0, ptr, packet.Length);
-                WintunSendPacket(_sessionHandle, ptr);
+                WinTunNative.WintunSendPacket(_sessionHandle, ptr);
             }
         }, ct);
-    }
-
-    public int ReadPacket(byte[] buffer)
-    {
-        if (_sessionHandle == IntPtr.Zero) return 0;
-
-        var ptr = WintunReceivePacket(_sessionHandle, out uint packetSize);
-        if (ptr == IntPtr.Zero || packetSize == 0) return 0;
-
-        var len = (int)packetSize;
-        if (len > buffer.Length) len = buffer.Length;
-        Marshal.Copy(ptr, buffer, 0, len);
-        WintunReleaseReceivePacket(_sessionHandle, ptr);
-        return len;
     }
 
     private async Task ReceiveLoopAsync(CancellationToken ct)
     {
         var buffer = new byte[_mtu + 64];
+
         while (!ct.IsCancellationRequested && _sessionHandle != IntPtr.Zero)
         {
             try
             {
-                int len = 0;
-                await Task.Run(() => len = ReadPacket(buffer), ct);
-
-                if (len > 0 && OnPacketReceived != null)
+                // Wait for read event (efficient, no CPU spin)
+                if (_readWaitEvent != IntPtr.Zero)
                 {
-                    var packet = new byte[len];
-                    Array.Copy(buffer, packet, len);
-                    await OnPacketReceived(packet);
+                    await Task.Run(() =>
+                    {
+                        var waitResult = WaitForSingleObject(_readWaitEvent, 100);
+                        return waitResult;
+                    }, ct);
                 }
-                else
+
+                // Drain all available packets
+                while (!ct.IsCancellationRequested && _sessionHandle != IntPtr.Zero)
                 {
-                    await Task.Delay(1, ct);
+                    int len = 0;
+                    await Task.Run(() => len = ReadPacket(buffer), ct);
+
+                    if (len > 0 && OnPacketReceived != null)
+                    {
+                        var packet = new byte[len];
+                        Array.Copy(buffer, packet, len);
+                        await OnPacketReceived(packet);
+                    }
+                    else
+                    {
+                        break;
+                    }
                 }
             }
             catch (OperationCanceledException) { break; }
@@ -195,6 +167,20 @@ public sealed class WintunAdapter : IDisposable
                 await Task.Delay(10, ct);
             }
         }
+    }
+
+    private int ReadPacket(byte[] buffer)
+    {
+        if (_sessionHandle == IntPtr.Zero) return 0;
+
+        var ptr = WinTunNative.WintunReceivePacket(_sessionHandle, out uint packetSize);
+        if (ptr == IntPtr.Zero || packetSize == 0) return 0;
+
+        var len = (int)packetSize;
+        if (len > buffer.Length) len = buffer.Length;
+        Marshal.Copy(ptr, buffer, 0, len);
+        WinTunNative.WintunReleaseReceivePacket(_sessionHandle, ptr);
+        return len;
     }
 
     private void ConfigureAdapterIp(string adapterName, string ip, string mask)
@@ -233,6 +219,9 @@ public sealed class WintunAdapter : IDisposable
         }
     }
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -242,8 +231,8 @@ public sealed class WintunAdapter : IDisposable
 }
 
 /// <summary>
-/// Fallback TUN adapter that works without wintun.dll.
-/// Used for testing or when wintun is not available.
+/// Fallback TUN adapter for testing or when wintun is not available.
+/// Uses a loopback socket pair to simulate TUN for local testing.
 /// </summary>
 public sealed class FallbackTunAdapter : IDisposable
 {
@@ -288,8 +277,5 @@ public sealed class FallbackTunAdapter : IDisposable
         return _outgoingQueue.TryDequeue(out packet);
     }
 
-    public void Dispose()
-    {
-        // No resources to dispose in fallback mode
-    }
+    public void Dispose() { }
 }

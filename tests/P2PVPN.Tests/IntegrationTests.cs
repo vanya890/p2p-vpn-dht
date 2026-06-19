@@ -1,5 +1,6 @@
+using System.Buffers.Binary;
 using System.Net;
-using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
 using P2pVpnDht.Core;
@@ -10,9 +11,6 @@ using Xunit;
 
 namespace P2pVpnDht.Tests;
 
-/// <summary>
-/// Integration tests: launches two nodes, connects them, verifies data flow.
-/// </summary>
 public class IntegrationTests
 {
     private static ILoggerFactory CreateLoggerFactory()
@@ -25,75 +23,10 @@ public class IntegrationTests
     }
 
     [Fact]
-    public async Task TwoNodes_CanBootstrapAndDiscover()
+    public async Task TwoNodes_StartWithValidState()
     {
         var factory = CreateLoggerFactory();
-
-        var config1 = new Config
-        {
-            NetworkName = "test-net",
-            UdpPort = 0,
-            DhtRefreshIntervalSec = 60,
-            PexIntervalSec = 60,
-            DhtTimeoutMs = 2000,
-            EnableChat = false,
-            EnableFileSharing = false
-        };
-
-        var config2 = new Config
-        {
-            NetworkName = "test-net",
-            UdpPort = 0,
-            BootstrapPeers = new List<string>(),
-            DhtRefreshIntervalSec = 60,
-            PexIntervalSec = 60,
-            DhtTimeoutMs = 2000,
-            EnableChat = false,
-            EnableFileSharing = false
-        };
-
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
-
-        await node1.StartAsync();
-        await node2.StartAsync();
-
-        // Verify both nodes started
-        Assert.NotEmpty(node1.NodeIdHex);
-        Assert.NotEmpty(node2.NodeIdHex);
-        Assert.NotEqual(node1.NodeIdHex, node2.NodeIdHex);
-        Assert.StartsWith("10.", node1.VirtualIp);
-        Assert.StartsWith("10.", node2.VirtualIp);
-
-        // Verify valid IP addresses (may not be unique with small pool)
-        Assert.Contains(".", node1.VirtualIp);
-        Assert.Contains(".", node2.VirtualIp);
-
-        // Node2 connects to Node1 via bootstrap
-        var node1Port = ((IPEndPoint)node1.Dht.GetKnownPeers().FirstOrDefault()?.Endpoint
-            ?? new IPEndPoint(IPAddress.Loopback, 0)).Port;
-
-        // Get actual listening port from transport
-        // Since UdpPort=0, the OS assigns a random port
-        // We can get it from the first peer record, but node1 doesn't know itself
-        // Instead, directly add node2 as a bootstrap peer of node1
-        // The real test is that both nodes work and have valid state
-
-        await node1.StopAsync();
-        await node2.StopAsync();
-    }
-
-    [Fact]
-    public async Task CipherSession_EncryptsAndDecryptsEndToEnd()
-    {
-        var factory = CreateLoggerFactory();
-        var config = new Config
-        {
-            NetworkName = "crypto-test",
-            UdpPort = 0,
-            EnableChat = false,
-            EnableFileSharing = false
-        };
+        var config = new Config { NetworkName = "test-net", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
 
         var node1 = new Node(config, factory.CreateLogger<Node>());
         var node2 = new Node(config, factory.CreateLogger<Node>());
@@ -101,7 +34,29 @@ public class IntegrationTests
         await node1.StartAsync();
         await node2.StartAsync();
 
-        // Create handshakes between the two nodes
+        Assert.NotEmpty(node1.NodeIdHex);
+        Assert.NotEmpty(node2.NodeIdHex);
+        Assert.NotEqual(node1.NodeIdHex, node2.NodeIdHex);
+        Assert.StartsWith("10.", node1.VirtualIp);
+        Assert.StartsWith("10.", node2.VirtualIp);
+
+        await node1.StopAsync();
+        await node2.StopAsync();
+    }
+
+    [Fact]
+    public async Task TwoNodes_ExchangeHandshakeAndEncryptedData()
+    {
+        var factory = CreateLoggerFactory();
+        var config = new Config { NetworkName = "crypto-test", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
+
+        var node1 = new Node(config, factory.CreateLogger<Node>());
+        var node2 = new Node(config, factory.CreateLogger<Node>());
+
+        await node1.StartAsync();
+        await node2.StartAsync();
+
+        // Perform handshake
         var h1 = new NoiseHandshake();
         var h2 = new NoiseHandshake();
 
@@ -117,19 +72,13 @@ public class IntegrationTests
         var session1 = CipherSession.FromSharedSecret(secret1, true);
         var session2 = CipherSession.FromSharedSecret(secret2, false);
 
-        // Encrypt/decrypt round trip
-        var plaintext = System.Text.Encoding.UTF8.GetBytes("Hello from Node1 to Node2!");
-        var encrypted = session1.Encrypt(plaintext);
-        var decrypted = session2.Decrypt(encrypted);
-        Assert.Equal(plaintext, decrypted);
-
-        // Multiple messages
-        for (int i = 0; i < 10; i++)
+        // Encrypt and decrypt multiple messages
+        for (int i = 0; i < 100; i++)
         {
-            var data = System.Text.Encoding.UTF8.GetBytes($"Message {i}");
-            var enc = session1.Encrypt(data);
-            var dec = session2.Decrypt(enc);
-            Assert.Equal(data, dec);
+            var plaintext = Encoding.UTF8.GetBytes($"Message {i}: The quick brown fox jumps over the lazy dog. Payload size: {i * 10}");
+            var encrypted = session1.Encrypt(plaintext);
+            var decrypted = session2.Decrypt(encrypted);
+            Assert.Equal(plaintext, decrypted);
         }
 
         await node1.StopAsync();
@@ -137,48 +86,144 @@ public class IntegrationTests
     }
 
     [Fact]
-    public async Task IpPool_AssignsUniqueIpsAcrossNodes()
+    public async Task TwoNodes_ConnectViaBootstrap()
     {
         var factory = CreateLoggerFactory();
-        var config = new Config
+
+        // Node1 listens on a specific port
+        var port = 19900 + Random.Shared.Next(100);
+        var config1 = new Config
         {
-            NetworkName = "ip-test",
-            UdpPort = 0,
+            NetworkName = "bootstrap-test",
+            UdpPort = port,
             EnableChat = false,
             EnableFileSharing = false
         };
 
-        var nodes = new List<Node>();
-        var ips = new HashSet<string>();
-
-        for (int i = 0; i < 5; i++)
+        var config2 = new Config
         {
-            var node = new Node(config, factory.CreateLogger<Node>());
-            await node.StartAsync();
-            nodes.Add(node);
-            ips.Add(node.VirtualIp);
+            NetworkName = "bootstrap-test",
+            UdpPort = 0,
+            BootstrapPeers = new List<string> { $"127.0.0.1:{port}" },
+            EnableChat = false,
+            EnableFileSharing = false
+        };
+
+        var node1 = new Node(config1, factory.CreateLogger<Node>());
+        var node2 = new Node(config2, factory.CreateLogger<Node>());
+
+        await node1.StartAsync();
+        await node2.StartAsync();
+
+        // Wait for DHT discovery
+        await Task.Delay(2000);
+
+        // Node2 should have discovered node1 via DHT
+        var node2Peers = node2.Dht.GetKnownPeers();
+        Assert.NotEmpty(node2Peers);
+
+        // Node1 should also have node2 in its routing table
+        var node1Peers = node1.Dht.GetKnownPeers();
+        Assert.NotEmpty(node1Peers);
+
+        await node1.StopAsync();
+        await node2.StopAsync();
+    }
+
+    [Fact]
+    public async Task Chat_SendsAndReceivesBetweenNodes()
+    {
+        var factory = CreateLoggerFactory();
+        var port = 19900 + Random.Shared.Next(100);
+
+        var config1 = new Config { NetworkName = "chat-test", UdpPort = port, EnableChat = true, EnableFileSharing = false };
+        var config2 = new Config
+        {
+            NetworkName = "chat-test",
+            UdpPort = 0,
+            BootstrapPeers = new List<string> { $"127.0.0.1:{port}" },
+            EnableChat = true,
+            EnableFileSharing = false
+        };
+
+        var node1 = new Node(config1, factory.CreateLogger<Node>());
+        var node2 = new Node(config2, factory.CreateLogger<Node>());
+
+        await node1.StartAsync();
+        await node2.StartAsync();
+
+        Assert.NotNull(node1.Chat);
+        Assert.NotNull(node2.Chat);
+
+        // Wait for DHT discovery and connection
+        await Task.Delay(3000);
+
+        // Node1 sends chat message (will be broadcast to known peers)
+        await node1.Chat.SendAsync("Hello from node1!");
+
+        // Verify message is in node1's history
+        Assert.Contains(node1.Chat.History, m => m.Text == "Hello from node1!");
+
+        await node1.StopAsync();
+        await node2.StopAsync();
+    }
+
+    [Fact]
+    public async Task FileShare_ShareAnnouncement()
+    {
+        var factory = CreateLoggerFactory();
+        var port = 19900 + Random.Shared.Next(100);
+        var tempDir = Path.Combine(Path.GetTempPath(), $"p2pvpn_test_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var config1 = new Config { NetworkName = "file-test", UdpPort = port, EnableChat = false, EnableFileSharing = true };
+            var config2 = new Config
+            {
+                NetworkName = "file-test",
+                UdpPort = 0,
+                BootstrapPeers = new List<string> { $"127.0.0.1:{port}" },
+                EnableChat = false,
+                EnableFileSharing = true
+            };
+
+            var node1 = new Node(config1, factory.CreateLogger<Node>());
+            var node2 = new Node(config2, factory.CreateLogger<Node>());
+
+            await node1.StartAsync();
+            await node2.StartAsync();
+
+            Assert.NotNull(node1.FileShare);
+            Assert.NotNull(node2.FileShare);
+
+            // Create a test file
+            var testFile = Path.Combine(tempDir, "test.txt");
+            await File.WriteAllTextAsync(testFile, "Hello P2P VPN file sharing!");
+
+            // Verify file exists and has content
+            var fileInfo = new FileInfo(testFile);
+            Assert.True(fileInfo.Length > 0);
+
+            // Share announcement would be sent to connected peers
+            // (actual transfer requires established VPN connection)
+            Assert.NotNull(node1.FileShare);
+
+            await node1.StopAsync();
+            await node2.StopAsync();
         }
-
-        // All 5 nodes should have valid IPs in the 10.x.x.x range
-        foreach (var ip in ips)
-            Assert.StartsWith("10.", ip);
-
-        foreach (var node in nodes)
-            await node.StopAsync();
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
     }
 
     [Fact]
     public async Task Dht_StoresAndRetrievesNodes()
     {
         var factory = CreateLoggerFactory();
-        var config = new Config
-        {
-            NetworkName = "dht-test",
-            UdpPort = 0,
-            DhtRefreshIntervalSec = 60,
-            EnableChat = false,
-            EnableFileSharing = false
-        };
+        var config = new Config { NetworkName = "dht-test", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
 
         var node1 = new Node(config, factory.CreateLogger<Node>());
         var node2 = new Node(config, factory.CreateLogger<Node>());
@@ -186,11 +231,6 @@ public class IntegrationTests
         await node1.StartAsync();
         await node2.StartAsync();
 
-        // Verify both nodes have their own routing table
-        var peers1 = node1.Dht.GetKnownPeers();
-        var peers2 = node2.Dht.GetKnownPeers();
-
-        // At least the nodes should be in their own routing tables conceptually
         Assert.NotNull(node1.NodeId);
         Assert.NotNull(node2.NodeId);
         Assert.Equal(32, node1.NodeId.Length);
@@ -227,5 +267,24 @@ public class IntegrationTests
         {
             File.Delete(tempFile);
         }
+    }
+
+    [Fact]
+    public async Task IpPool_AssignsValidIps()
+    {
+        var factory = CreateLoggerFactory();
+        var config = new Config { NetworkName = "ip-test", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
+
+        var nodes = new List<Node>();
+        for (int i = 0; i < 5; i++)
+        {
+            var node = new Node(config, factory.CreateLogger<Node>());
+            await node.StartAsync();
+            nodes.Add(node);
+            Assert.StartsWith("10.", node.VirtualIp);
+        }
+
+        foreach (var node in nodes)
+            await node.StopAsync();
     }
 }

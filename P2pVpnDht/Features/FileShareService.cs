@@ -8,14 +8,15 @@ namespace P2pVpnDht.Features;
 
 /// <summary>
 /// File sharing over VPN tunnel. Chunk-based transfer with progress tracking.
-/// Message type 0x05 = file transfer.
 /// </summary>
 public sealed class FileShareService
 {
     private readonly Node _node;
     private readonly ILogger _logger;
     private readonly string _sharedDir;
+    private readonly string _tempDir;
     private readonly Dictionary<string, FileTransfer> _activeTransfers = new();
+    private readonly Dictionary<string, IncomingTransfer> _incomingTransfers = new();
     private readonly object _lock = new();
 
     public event Action<FileTransfer>? OnTransferStarted;
@@ -36,14 +37,13 @@ public sealed class FileShareService
         _sharedDir = sharedDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "P2pVpnDht", "shared");
+        _tempDir = Path.Combine(_sharedDir, ".temp");
         Directory.CreateDirectory(_sharedDir);
+        Directory.CreateDirectory(_tempDir);
     }
 
     public string SharedDirectory => _sharedDir;
 
-    /// <summary>
-    /// Shares a file with all connected peers.
-    /// </summary>
     public async Task ShareFileAsync(string filePath, CancellationToken ct = default)
     {
         if (!File.Exists(filePath))
@@ -56,15 +56,15 @@ public sealed class FileShareService
         var fileName = Path.GetFileName(filePath);
         var fileHash = ComputeFileHash(filePath);
 
-        var header = new byte[1 + 2 + 8 + 2 + Encoding.UTF8.GetByteCount(fileName) + 32];
-        header[0] = 0x05; // File type
-        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(1), 0x0001); // VERSION
-        BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(3), fileInfo.Length);
-
         var nameBytes = Encoding.UTF8.GetBytes(fileName);
+        var hashBytes = Encoding.UTF8.GetBytes(fileHash);
+        var header = new byte[1 + 2 + 8 + 2 + nameBytes.Length + hashBytes.Length];
+        header[0] = 0x05;
+        BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(1), 0x0001);
+        BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(3), fileInfo.Length);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(11), (ushort)nameBytes.Length);
         nameBytes.CopyTo(header, 13);
-        Encoding.UTF8.GetBytes(fileHash).CopyTo(header, 13 + nameBytes.Length);
+        hashBytes.CopyTo(header, 13 + nameBytes.Length);
 
         foreach (var conn in _node.Connections.Values)
         {
@@ -78,9 +78,6 @@ public sealed class FileShareService
         }
     }
 
-    /// <summary>
-    /// Sends file content to a specific peer.
-    /// </summary>
     public async Task SendFileAsync(string virtualIp, string filePath, CancellationToken ct = default)
     {
         if (!File.Exists(filePath)) return;
@@ -112,8 +109,8 @@ public sealed class FileShareService
                 var read = await fs.ReadAsync(buffer, ct);
                 if (read == 0) break;
 
-                var packet = new byte[1 + 4 + read];
-                packet[0] = 0x06; // File data
+                var packet = new byte[5 + read];
+                packet[0] = 0x06;
                 BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(1), chunkIndex);
                 buffer.AsSpan(0, read).CopyTo(packet.AsSpan(5));
 
@@ -126,11 +123,11 @@ public sealed class FileShareService
                 transfer.Progress = (double)bytesSent / fs.Length * 100;
                 OnTransferProgress?.Invoke(transfer);
 
-                await Task.Delay(10, ct); // Throttle
+                await Task.Delay(10, ct);
             }
 
-            var donePacket = new byte[1 + 4];
-            donePacket[0] = 0x07; // File done
+            var donePacket = new byte[5];
+            donePacket[0] = 0x07;
             BinaryPrimitives.WriteInt32BigEndian(donePacket.AsSpan(1), chunkIndex);
             await _node.SendDataAsync(virtualIp, donePacket, ct);
 
@@ -154,26 +151,15 @@ public sealed class FileShareService
         }
     }
 
-    /// <summary>
-    /// Handles incoming file transfer data.
-    /// </summary>
     public void HandleMessage(byte[] data, string senderIp)
     {
         if (data.Length < 2) return;
 
-        var subType = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(1));
-
         switch (data[0])
         {
-            case 0x05: // File announcement
-                HandleAnnouncement(data, senderIp);
-                break;
-            case 0x06: // File data chunk
-                HandleChunk(data, senderIp);
-                break;
-            case 0x07: // File done
-                HandleDone(data, senderIp);
-                break;
+            case 0x05: HandleAnnouncement(data, senderIp); break;
+            case 0x06: HandleChunk(data, senderIp); break;
+            case 0x07: HandleDone(data, senderIp); break;
         }
     }
 
@@ -186,29 +172,104 @@ public sealed class FileShareService
         if (13 + nameLen > data.Length) return;
 
         var fileName = Encoding.UTF8.GetString(data.AsSpan(13, nameLen));
-        var fileHash = Encoding.UTF8.GetString(data.AsSpan(13 + nameLen, 32));
+
+        var transferKey = $"{senderIp}:{fileName}";
+        lock (_lock)
+        {
+            _incomingTransfers[transferKey] = new IncomingTransfer
+            {
+                FileName = fileName,
+                FileSize = fileSize,
+                SenderIp = senderIp,
+                TempPath = Path.Combine(_tempDir, $"{Guid.NewGuid():N}_{fileName}")
+            };
+        }
 
         Console.ForegroundColor = ConsoleColor.Yellow;
         Console.WriteLine($"  [Share] {senderIp} is sharing: {fileName} ({fileSize} bytes)");
         Console.ResetColor();
-
         _logger.LogInformation("File shared by {Ip}: {Name} ({Size})", senderIp, fileName, fileSize);
     }
 
     private void HandleChunk(byte[] data, string senderIp)
     {
-        // Simplified: in full implementation, write chunks to temp file
-        _logger.LogDebug("Received chunk from {Ip}, size={Size}", senderIp, data.Length - 5);
+        if (data.Length < 5) return;
+
+        var chunkIndex = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
+        var chunkData = data[5..];
+
+        lock (_lock)
+        {
+            // Find the transfer by sender
+            var transfer = _incomingTransfers.Values
+                .FirstOrDefault(t => t.SenderIp == senderIp);
+
+            if (transfer != null)
+            {
+                try
+                {
+                    using var fs = new FileStream(transfer.TempPath, FileMode.Append, FileAccess.Write);
+                    fs.Write(chunkData);
+                    transfer.ReceivedChunks++;
+                    transfer.BytesReceived += chunkData.Length;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to write chunk {Index} from {Ip}", chunkIndex, senderIp);
+                }
+            }
+        }
     }
 
     private void HandleDone(byte[] data, string senderIp)
     {
+        if (data.Length < 5) return;
         var chunkCount = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
-        _logger.LogInformation("File transfer complete from {Ip}, {Chunks} chunks", senderIp, chunkCount);
 
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine($"  [Share] File transfer complete from {senderIp}");
-        Console.ResetColor();
+        IncomingTransfer? transfer = null;
+        string? destPath = null;
+
+        lock (_lock)
+        {
+            transfer = _incomingTransfers.Values
+                .FirstOrDefault(t => t.SenderIp == senderIp);
+
+            if (transfer != null)
+            {
+                destPath = Path.Combine(_sharedDir, transfer.FileName);
+
+                // Ensure unique filename
+                if (File.Exists(destPath))
+                {
+                    var nameOnly = Path.GetFileNameWithoutExtension(transfer.FileName);
+                    var ext = Path.GetExtension(transfer.FileName);
+                    destPath = Path.Combine(_sharedDir, $"{nameOnly}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
+                }
+
+                _incomingTransfers.Remove($"{senderIp}:{transfer.FileName}");
+            }
+        }
+
+        if (transfer != null && destPath != null && File.Exists(transfer.TempPath))
+        {
+            try
+            {
+                File.Move(transfer.TempPath, destPath);
+                _logger.LogInformation("File received: {Name} from {Ip} ({Chunks} chunks, {Size} bytes)",
+                    transfer.FileName, senderIp, chunkCount, transfer.BytesReceived);
+
+                Console.ForegroundColor = ConsoleColor.Green;
+                Console.WriteLine($"  [Share] File received: {destPath}");
+                Console.ResetColor();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to finalize file {Name}", transfer.FileName);
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"  [Share] File receive failed: {transfer.FileName}");
+                Console.ResetColor();
+            }
+        }
     }
 
     private static string ComputeFileHash(string filePath)
@@ -227,6 +288,16 @@ public sealed class FileTransfer
     public double Progress { get; set; }
     public TransferStatus Status { get; set; }
     public string TargetIp { get; init; } = "";
+}
+
+internal sealed class IncomingTransfer
+{
+    public string FileName { get; set; } = "";
+    public long FileSize { get; set; }
+    public long BytesReceived { get; set; }
+    public int ReceivedChunks { get; set; }
+    public string SenderIp { get; set; } = "";
+    public string TempPath { get; set; } = "";
 }
 
 public enum TransferStatus
