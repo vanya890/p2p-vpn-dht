@@ -51,14 +51,25 @@ public sealed class WintunAdapter : IDisposable
 
     public Task StartAsync(CancellationToken ct = default)
     {
-        _logger.LogInformation("Creating Wintun adapter: {Name}", _adapterName);
+        _logger.LogInformation("Opening/creating Wintun adapter: {Name}", _adapterName);
 
-        _adapterHandle = WinTunNative.WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
-        if (_adapterHandle == IntPtr.Zero)
+        // Try to open existing adapter first to avoid creating duplicates
+        _adapterHandle = WinTunNative.WintunOpenAdapter(_adapterName);
+        if (_adapterHandle != IntPtr.Zero)
         {
-            var error = Marshal.GetLastWin32Error();
-            _logger.LogWarning("WintunCreateAdapter failed (error {Error}). Running in TUN-less mode.", error);
-            return Task.CompletedTask;
+            _logger.LogInformation("Reusing existing Wintun adapter: {Name}", _adapterName);
+        }
+        else
+        {
+            // No existing adapter found - create new one
+            _adapterHandle = WinTunNative.WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
+            if (_adapterHandle == IntPtr.Zero)
+            {
+                var error = Marshal.GetLastWin32Error();
+                _logger.LogWarning("WintunCreateAdapter failed (error {Error}). Running in TUN-less mode.", error);
+                return Task.CompletedTask;
+            }
+            _logger.LogInformation("Created new Wintun adapter: {Name}", _adapterName);
         }
 
         ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
@@ -106,7 +117,29 @@ public sealed class WintunAdapter : IDisposable
             _adapterHandle = IntPtr.Zero;
         }
 
-        _logger.LogInformation("Wintun adapter stopped");
+        // Cleanup orphaned adapters with numbered suffixes (e.g. "P2PVPN-demo 1")
+        CleanupOrphanedAdapters();
+
+        _logger.LogInformation("Wintun adapter stopped (adapter preserved for reuse)");
+    }
+
+    private void CleanupOrphanedAdapters()
+    {
+        try
+        {
+            // Check for numbered variants and clean them up
+            for (int i = 1; i <= 10; i++)
+            {
+                var orphanName = $"{_adapterName} {i}";
+                var orphanHandle = WinTunNative.WintunOpenAdapter(orphanName);
+                if (orphanHandle != IntPtr.Zero)
+                {
+                    WinTunNative.WintunCloseAdapter(orphanHandle);
+                    _logger.LogDebug("Found orphaned adapter: {Name}", orphanName);
+                }
+            }
+        }
+        catch { }
     }
 
     public async Task WritePacketAsync(byte[] packet, CancellationToken ct = default)
