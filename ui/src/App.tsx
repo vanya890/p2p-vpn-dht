@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useAppState } from './hooks/useAppState';
 import { useBackend, backendPeersToFrontend, backendDhtToFrontend } from './hooks/useBackend';
 import Titlebar from './components/Titlebar';
@@ -12,11 +12,12 @@ import LogPanel from './components/LogPanel';
 import StatsBar from './components/StatsBar';
 import { MOCK_DHT_NODES } from './data/mockData';
 import { LayoutGrid, Activity, ChevronRight, ChevronDown, Wifi, WifiOff, MessageSquare } from 'lucide-react';
+import type { Network } from './types';
 
 type Tab = 'peers' | 'dht';
 
 export default function App() {
-  const { networks, selectedNetwork, selectedNetworkId, setSelectedNetworkId, settings, stats, logs: mockLogs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
+  const { networks: mockNetworks, selectedNetwork, selectedNetworkId, setSelectedNetworkId, settings, stats, logs: mockLogs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
   const backend = useBackend();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('peers');
@@ -24,20 +25,52 @@ export default function App() {
   const [chatText, setChatText] = useState('');
 
   const useRealBackend = backend.connected;
-  const totalConnected = backend.connected ? backend.peers.length : networks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
+
+  const backendNetworks: Network[] = useMemo(() => {
+    if (!useRealBackend) return [];
+    const nets = backend.knownNetworks.map(name => ({
+      id: name,
+      name,
+      virtualSubnet: backend.status?.virtualIp ? backend.status.virtualIp.replace(/\.\d+$/, '.0/24') : '10.x.x.0/24',
+      myVirtualIp: backend.status?.virtualIp ?? '',
+      status: 'online' as const,
+      peers: backendPeersToFrontend(backend.peers),
+      createdAt: new Date(),
+      isOwner: true,
+      memberCount: backend.peers.length + 1,
+      maxMembers: 100,
+      encryption: 'AES-256' as const,
+      dhtBootstrap: [],
+    }));
+    if (nets.length === 0 && backend.status) {
+      nets.push({
+        id: backend.status.network,
+        name: backend.status.network,
+        virtualSubnet: backend.status.virtualIp.replace(/\.\d+$/, '.0/24'),
+        myVirtualIp: backend.status.virtualIp,
+        status: 'online',
+        peers: backendPeersToFrontend(backend.peers),
+        createdAt: new Date(),
+        isOwner: true,
+        memberCount: backend.peers.length + 1,
+        maxMembers: 100,
+        encryption: 'AES-256',
+        dhtBootstrap: [],
+      });
+    }
+    return nets;
+  }, [useRealBackend, backend.knownNetworks, backend.status, backend.peers]);
+
+  const networks = useRealBackend ? backendNetworks : mockNetworks;
+  const totalConnected = useRealBackend ? backend.peers.length : mockNetworks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
   const displayLogs = useRealBackend ? [...backend.logs, ...mockLogs].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime()).slice(0, 200) : mockLogs;
 
   const realStats = backend.stats ? {
-    uploadSpeed: formatBytes(backend.stats.bytesSent),
-    downloadSpeed: formatBytes(backend.stats.bytesReceived),
-    totalUp: backend.stats.bytesSent,
-    totalDown: backend.stats.bytesReceived,
+    bytesSent: backend.stats.bytesSent,
+    bytesReceived: backend.stats.bytesReceived,
     packetsSent: backend.stats.packetsSent,
     packetsReceived: backend.stats.packetsReceived,
-    uptime: formatUptime(backend.stats.uptime),
-    encryption: 'AES-256-GCM',
-    protocol: 'P2P/VPN',
-    externalIp: backend.stats.externalEndpoint || 'N/A'
+    uptime: backend.stats.uptime,
   } : stats;
 
   const handleRealCreate = (name: string, _password: string, _desc: string) => {
@@ -53,7 +86,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (useRealBackend && backend.status && selectedNetwork) {
+    if (useRealBackend && backend.status && effectiveSelectedNetwork) {
       backend.addLog('info', `Backend connected: ${backend.status.nodeId}`, 'SYSTEM');
     }
   }, [useRealBackend]);
@@ -63,6 +96,10 @@ export default function App() {
     backend.sendChat(chatText.trim());
     setChatText('');
   };
+
+  const effectiveSelectedNetwork = useMemo(() => {
+    return networks.find(n => n.id === selectedNetworkId) ?? null;
+  }, [networks, selectedNetworkId]);
 
   return (
     <div className="h-screen flex flex-col bg-[#131826] overflow-hidden">
@@ -83,18 +120,18 @@ export default function App() {
       <div className="flex flex-1 min-h-0">
         <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
         <main className="flex-1 flex flex-col min-w-0">
-          {selectedNetwork ? (
+          {effectiveSelectedNetwork ? (
             <>
-              <NetworkHeader network={selectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
+              <NetworkHeader network={effectiveSelectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
               <div className="flex items-center gap-1 px-6 pt-3 border-b border-white/5 bg-[#161b28] flex-shrink-0">
-                <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={useRealBackend ? backend.peers.length : selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
+                <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={useRealBackend ? backend.peers.length : effectiveSelectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
                 <TabBtn icon={<Activity size={12} />} label="DHT Nodes" count={useRealBackend ? backend.dhtNodes.length : MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
               </div>
               <div className="flex-1 overflow-auto bg-[#161b28]">
                 {tab === 'peers' && (
                   useRealBackend
                     ? <PeerTable peers={backendPeersToFrontend(backend.peers)} myVirtualIp={backend.status?.virtualIp ?? ''} onToggle={(p) => {}} onDelete={(p) => backend.disconnectPeer(p.virtualIp)} />
-                    : <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />
+                    : <PeerTable peers={effectiveSelectedNetwork.peers} myVirtualIp={effectiveSelectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />
                 )}
                 {tab === 'dht' && (
                   useRealBackend

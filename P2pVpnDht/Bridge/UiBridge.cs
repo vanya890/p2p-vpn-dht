@@ -141,6 +141,7 @@ public sealed class UiBridge : IDisposable
                 "/api/config" => GetConfig(),
                 "/api/dht" => GetDhtInfo(),
                 "/api/stats" => GetStats(),
+                "/api/networks" => GetKnownNetworks(),
                 _ => new { error = "not found" }
             };
 
@@ -226,6 +227,7 @@ public sealed class UiBridge : IDisposable
                 "save_config" => HandleSaveConfig(root),
                 "join_network" => HandleJoinNetwork(root),
                 "create_network" => HandleCreateNetwork(root),
+                "get_networks" => JsonSerializer.Serialize(GetKnownNetworks()),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" })
             };
         }
@@ -280,16 +282,16 @@ public sealed class UiBridge : IDisposable
 
     private string HandleShare(JsonElement root)
     {
-        var path = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
-        if (string.IsNullOrEmpty(path))
+        var filePath = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(filePath))
             return JsonSerializer.Serialize(new { error = "no path" });
 
         _ = Task.Run(async () =>
         {
-            try { await _node.FileShare!.ShareFileAsync(path); }
+            try { await _node.FileShare!.ShareFileAsync(filePath); }
             catch (Exception ex) { _logger.LogError(ex, "Share error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, path });
+        return JsonSerializer.Serialize(new { ok = true, path = filePath });
     }
 
     private string HandleSendFile(JsonElement root)
@@ -342,7 +344,11 @@ public sealed class UiBridge : IDisposable
 
         _ = Task.Run(async () =>
         {
-            try { await _node.JoinNetworkAsync(name); }
+            try
+            {
+                _node.NetworkStore.Add(name);
+                await _node.JoinNetworkAsync(name);
+            }
             catch (Exception ex) { _logger.LogError(ex, "Join network error"); }
         });
         return JsonSerializer.Serialize(new { ok = true, name });
@@ -359,6 +365,7 @@ public sealed class UiBridge : IDisposable
             try
             {
                 _logger.LogInformation("Creating network: {Network}", name);
+                _node.NetworkStore.Add(name);
                 var targetId = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name));
                 await _node.Dht.FindNodeAsync(targetId, CancellationToken.None);
             }
@@ -366,6 +373,11 @@ public sealed class UiBridge : IDisposable
         });
         return JsonSerializer.Serialize(new { ok = true, name, virtualIp = _node.VirtualIp });
     }
+
+    private object GetKnownNetworks() => new
+    {
+        networks = _node.NetworkStore.Networks.ToList()
+    };
 
     private object GetStatus() => new
     {

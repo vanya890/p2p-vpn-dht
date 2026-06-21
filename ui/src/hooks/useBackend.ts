@@ -43,6 +43,7 @@ export function useBackend() {
   const [peers, setPeers] = useState<BackendPeer[]>([]);
   const [dhtNodes, setDhtNodes] = useState<BackendDhtNode[]>([]);
   const [stats, setStats] = useState<BackendStats | null>(null);
+  const [knownNetworks, setKnownNetworks] = useState<string[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
@@ -78,6 +79,7 @@ export function useBackend() {
         sendAction('get_peers');
         sendAction('get_dht');
         sendAction('get_stats');
+        sendAction('get_networks');
       };
 
       ws.onmessage = (event) => {
@@ -90,12 +92,14 @@ export function useBackend() {
           } else if (data.event === 'peer_disconnected') {
             addLog('warn', `Peer disconnected: ${data.data.virtualIp}`, 'VPN');
             refreshPeers();
-          } else if (data.event === 'stats_update') {
+          } else           if (data.event === 'stats_update') {
             setStats(data.data);
           } else if (data.event === 'chat_message') {
             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
           } else if (data.event === 'file_announced') {
             addLog('info', `[File] ${data.data.sender} sharing: ${data.data.fileName}`, 'FILE');
+          } else if (data.networks !== undefined && Array.isArray(data.networks)) {
+            setKnownNetworks(data.networks);
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
             setStatus(data);
           } else if (Array.isArray(data) && data.length > 0 && data[0].endpoint !== undefined) {
@@ -194,6 +198,7 @@ export function useBackend() {
     peers,
     dhtNodes,
     stats,
+    knownNetworks,
     logs,
     addLog,
     connectToPeer,

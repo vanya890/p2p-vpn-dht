@@ -6,8 +6,8 @@ interface Props { stats: TunnelStats; }
 function fmt(b: number) { if (b < 1048576) return `${(b/1024).toFixed(1)} KB`; return `${(b/1048576).toFixed(1)} MB`; }
 
 export default function StatsBar({ stats }: Props) {
-  const up = Math.round(stats.bytesSent / stats.uptime);
-  const down = Math.round(stats.bytesReceived / stats.uptime);
+  const up = stats.uptime > 0 ? Math.round(stats.bytesSent / stats.uptime) : 0;
+  const down = stats.uptime > 0 ? Math.round(stats.bytesReceived / stats.uptime) : 0;
   return (
     <div className="flex items-center gap-4 px-6 py-3 bg-[#161b28] border-t border-white/5">
       {[

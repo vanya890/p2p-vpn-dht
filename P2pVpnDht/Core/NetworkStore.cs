@@ -1,0 +1,69 @@
+using System.Text.Json;
+
+namespace P2pVpnDht.Core;
+
+/// <summary>
+/// Persistently stores the list of known networks across restarts.
+/// </summary>
+public sealed class NetworkStore
+{
+    private readonly string _path;
+    private List<string> _networks = new();
+    private readonly object _lock = new();
+
+    public NetworkStore()
+    {
+        var dir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "P2pVpnDht");
+        Directory.CreateDirectory(dir);
+        _path = Path.Combine(dir, "networks.json");
+        Load();
+    }
+
+    public IReadOnlyList<string> Networks { get { lock (_lock) return _networks.ToList(); } }
+
+    public void Add(string name)
+    {
+        lock (_lock)
+        {
+            if (!_networks.Contains(name, StringComparer.OrdinalIgnoreCase))
+            {
+                _networks.Add(name);
+                Save();
+            }
+        }
+    }
+
+    public void Remove(string name)
+    {
+        lock (_lock)
+        {
+            _networks.RemoveAll(n => n.Equals(name, StringComparison.OrdinalIgnoreCase));
+            Save();
+        }
+    }
+
+    private void Load()
+    {
+        try
+        {
+            if (File.Exists(_path))
+            {
+                var json = File.ReadAllText(_path);
+                _networks = JsonSerializer.Deserialize<List<string>>(json) ?? new();
+            }
+        }
+        catch { _networks = new(); }
+    }
+
+    private void Save()
+    {
+        try
+        {
+            var json = JsonSerializer.Serialize(_networks, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_path, json);
+        }
+        catch { }
+    }
+}

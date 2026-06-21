@@ -46,4 +46,10 @@ public sealed record Config
 
     /// <summary>Включить обмен файлами.</summary>
     public bool EnableFileSharing { get; init; } = true;
+
+    /// <summary>Список известных сетей (для восстановления после перезапуска).</summary>
+    public IReadOnlyList<string> KnownNetworks { get; init; } = Array.Empty<string>();
+
+    /// <summary>Максимальное количество участников в сети (по умолчанию 100).</summary>
+    public int MaxNetworkMembers { get; init; } = 100;
 }
