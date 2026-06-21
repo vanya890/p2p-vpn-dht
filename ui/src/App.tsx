@@ -163,11 +163,11 @@ export default function App() {
         </div>
       )}
       <div className="flex flex-1 min-h-0">
-        <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onDeleteNetwork={handleDeleteNetwork} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
+        <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
         <main className="flex-1 flex flex-col min-w-0">
           {effectiveSelectedNetwork ? (
             <>
-              <NetworkHeader network={effectiveSelectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
+              <NetworkHeader network={effectiveSelectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} onDelete={() => handleDeleteNetwork(selectedNetworkId)} />
               <div className="flex items-center gap-1 px-6 pt-3 border-b border-white/5 bg-[#161b28] flex-shrink-0">
                 <TabBtn icon={<LayoutGrid size={12} />} label="Members" count={useRealBackend ? backend.peers.length : effectiveSelectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
                 <TabBtn icon={<Activity size={12} />} label="DHT Nodes" count={useRealBackend ? backend.dhtNodes.length : MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
