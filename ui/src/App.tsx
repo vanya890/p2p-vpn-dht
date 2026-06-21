@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAppState } from './hooks/useAppState';
 import { useBackend, backendPeersToFrontend, backendDhtToFrontend } from './hooks/useBackend';
 import Titlebar from './components/Titlebar';
@@ -16,52 +16,68 @@ import type { Network } from './types';
 
 type Tab = 'peers' | 'dht';
 
+function buildBackendNetwork(name: string, peers: ReturnType<typeof backendPeersToFrontend>, virtualIp: string): Network {
+  return {
+    id: name,
+    name,
+    virtualSubnet: virtualIp ? virtualIp.replace(/\.\d+$/, '.0/24') : '10.x.x.0/24',
+    myVirtualIp: virtualIp,
+    status: 'online',
+    peers,
+    createdAt: new Date(),
+    isOwner: true,
+    memberCount: peers.length + 1,
+    maxMembers: 100,
+    encryption: 'AES-256',
+    dhtBootstrap: [],
+  };
+}
+
 export default function App() {
-  const { networks: mockNetworks, selectedNetwork, selectedNetworkId, setSelectedNetworkId, settings, stats, logs: mockLogs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
+  const { networks: mockNetworks, settings, stats, logs: mockLogs, isCreatingNetwork, setIsCreatingNetwork, isJoiningNetwork, setIsJoiningNetwork, createNetwork, joinNetwork, leaveNetwork, togglePeerConnection, updateSettings, deletePeer, addLog } = useAppState();
   const backend = useBackend();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('peers');
   const [logExpanded, setLogExpanded] = useState(true);
   const [chatText, setChatText] = useState('');
+  const [selectedNetworkId, setSelectedNetworkId] = useState('');
+  const [localNetworks, setLocalNetworks] = useState<Network[]>([]);
 
   const useRealBackend = backend.connected;
 
-  const backendNetworks: Network[] = useMemo(() => {
-    if (!useRealBackend) return [];
-    const nets = backend.knownNetworks.map(name => ({
-      id: name,
-      name,
-      virtualSubnet: backend.status?.virtualIp ? backend.status.virtualIp.replace(/\.\d+$/, '.0/24') : '10.x.x.0/24',
-      myVirtualIp: backend.status?.virtualIp ?? '',
-      status: 'online' as const,
-      peers: backendPeersToFrontend(backend.peers),
-      createdAt: new Date(),
-      isOwner: true,
-      memberCount: backend.peers.length + 1,
-      maxMembers: 100,
-      encryption: 'AES-256' as const,
-      dhtBootstrap: [],
-    }));
-    if (nets.length === 0 && backend.status) {
-      nets.push({
-        id: backend.status.network,
-        name: backend.status.network,
-        virtualSubnet: backend.status.virtualIp.replace(/\.\d+$/, '.0/24'),
-        myVirtualIp: backend.status.virtualIp,
-        status: 'online',
-        peers: backendPeersToFrontend(backend.peers),
-        createdAt: new Date(),
-        isOwner: true,
-        memberCount: backend.peers.length + 1,
-        maxMembers: 100,
-        encryption: 'AES-256',
-        dhtBootstrap: [],
+  const peers = useMemo(() => backendPeersToFrontend(backend.peers), [backend.peers]);
+  const virtualIp = backend.status?.virtualIp ?? '';
+
+  // Sync local networks from backend knownNetworks
+  useEffect(() => {
+    if (!useRealBackend || !backend.connected) return;
+    const known = backend.knownNetworks;
+    if (known.length === 0 && backend.status) {
+      const defaultNet = buildBackendNetwork(backend.status.network, peers, virtualIp);
+      setLocalNetworks(prev => {
+        const existing = prev.filter(n => n.name === backend.status!.network);
+        if (existing.length > 0) {
+          return prev.map(n => n.name === backend.status!.network ? { ...n, peers, myVirtualIp: virtualIp } : n);
+        }
+        return [defaultNet, ...prev];
+      });
+    } else {
+      setLocalNetworks(prev => {
+        const updated = known.map(name => {
+          const existing = prev.find(n => n.name === name);
+          return existing ? { ...existing, peers, myVirtualIp: virtualIp } : buildBackendNetwork(name, peers, virtualIp);
+        });
+        const defaultNet = buildBackendNetwork(backend.status?.network ?? '', peers, virtualIp);
+        if (!updated.find(n => n.name === defaultNet.name)) {
+          updated.push(defaultNet);
+        }
+        return updated;
       });
     }
-    return nets;
-  }, [useRealBackend, backend.knownNetworks, backend.status, backend.peers]);
+  }, [useRealBackend, backend.knownNetworks, backend.status, peers, virtualIp]);
 
-  const networks = useRealBackend ? backendNetworks : mockNetworks;
+  const networks = useRealBackend ? localNetworks : mockNetworks;
+
   const totalConnected = useRealBackend ? backend.peers.length : mockNetworks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
   const displayLogs = useRealBackend ? [...backend.logs, ...mockLogs].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime()).slice(0, 200) : mockLogs;
 
@@ -73,20 +89,50 @@ export default function App() {
     uptime: backend.stats.uptime,
   } : stats;
 
-  const handleRealCreate = (name: string, _password: string, _desc: string) => {
-    backend.createNetworkBackend(name);
-    createNetwork(name, _password, _desc);
-    addLog('info', `Network "${name}" created — discovering peers via DHT...`, 'SYSTEM');
-  };
+  const effectiveSelectedNetwork = useMemo(() => {
+    return networks.find(n => n.id === selectedNetworkId) ?? null;
+  }, [networks, selectedNetworkId]);
 
-  const handleRealJoin = (name: string, _password: string) => {
+  // Auto-select first network when none selected
+  useEffect(() => {
+    if (networks.length > 0 && !selectedNetworkId) {
+      setSelectedNetworkId(networks[0].id);
+    }
+  }, [networks, selectedNetworkId]);
+
+  const handleRealCreate = useCallback((name: string, _password: string, _desc: string) => {
+    backend.createNetworkBackend(name);
+    addLog('info', `Network "${name}" created — discovering peers via DHT...`, 'SYSTEM');
+    // Optimistically add to local networks immediately
+    setLocalNetworks(prev => {
+      if (prev.find(n => n.name === name)) return prev;
+      return [...prev, buildBackendNetwork(name, peers, virtualIp)];
+    });
+    // Re-fetch from backend after a moment
+    setTimeout(() => backend.refreshAll(), 500);
+  }, [backend, addLog, peers, virtualIp]);
+
+  const handleRealJoin = useCallback((name: string, _password: string) => {
     backend.joinNetworkByName(name);
-    joinNetwork(name, _password);
     addLog('info', `Joining network "${name}" — searching for peers...`, 'SYSTEM');
-  };
+    // Optimistically add to local networks immediately
+    setLocalNetworks(prev => {
+      if (prev.find(n => n.name === name)) return prev;
+      return [...prev, buildBackendNetwork(name, peers, virtualIp)];
+    });
+    setTimeout(() => backend.refreshAll(), 500);
+  }, [backend, addLog, peers, virtualIp]);
+
+  const handleDeleteNetwork = useCallback((id: string) => {
+    setLocalNetworks(prev => prev.filter(n => n.id !== id));
+    if (selectedNetworkId === id) {
+      setSelectedNetworkId(localNetworks.find(n => n.id !== id)?.id ?? '');
+    }
+    addLog('warn', `Removed network "${id}"`, 'SYSTEM');
+  }, [localNetworks, selectedNetworkId, addLog]);
 
   useEffect(() => {
-    if (useRealBackend && backend.status && effectiveSelectedNetwork) {
+    if (useRealBackend && backend.status) {
       backend.addLog('info', `Backend connected: ${backend.status.nodeId}`, 'SYSTEM');
     }
   }, [useRealBackend]);
@@ -96,10 +142,6 @@ export default function App() {
     backend.sendChat(chatText.trim());
     setChatText('');
   };
-
-  const effectiveSelectedNetwork = useMemo(() => {
-    return networks.find(n => n.id === selectedNetworkId) ?? null;
-  }, [networks, selectedNetworkId]);
 
   return (
     <div className="h-screen flex flex-col bg-[#131826] overflow-hidden">
@@ -118,7 +160,7 @@ export default function App() {
         </div>
       )}
       <div className="flex flex-1 min-h-0">
-        <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
+        <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onDeleteNetwork={handleDeleteNetwork} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
         <main className="flex-1 flex flex-col min-w-0">
           {effectiveSelectedNetwork ? (
             <>
@@ -130,7 +172,7 @@ export default function App() {
               <div className="flex-1 overflow-auto bg-[#161b28]">
                 {tab === 'peers' && (
                   useRealBackend
-                    ? <PeerTable peers={backendPeersToFrontend(backend.peers)} myVirtualIp={backend.status?.virtualIp ?? ''} onToggle={(p) => {}} onDelete={(p) => backend.disconnectPeer(p.virtualIp)} />
+                    ? <PeerTable peers={peers} myVirtualIp={virtualIp} onToggle={(p) => {}} onDelete={(p) => backend.disconnectPeer(p.virtualIp)} />
                     : <PeerTable peers={effectiveSelectedNetwork.peers} myVirtualIp={effectiveSelectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />
                 )}
                 {tab === 'dht' && (
@@ -182,21 +224,4 @@ function TabBtn({ icon, label, count, active, onClick }: { icon: React.ReactNode
       <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${active ? 'bg-blue-500/20 text-blue-300' : 'bg-white/5 text-gray-500'}`}>{count}</span>
     </button>
   );
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes === 0) return '0 B';
-  const k = 1024;
-  const sizes = ['B', 'KB', 'MB', 'GB'];
-  const i = Math.floor(Math.log(bytes) / Math.log(k));
-  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
-}
-
-function formatUptime(seconds: number): string {
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  if (h > 0) return `${h}h ${m}m`;
-  if (m > 0) return `${m}m ${s}s`;
-  return `${s}s`;
 }
