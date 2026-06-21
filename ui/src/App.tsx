@@ -67,14 +67,17 @@ export default function App() {
           const existing = prev.find(n => n.name === name);
           return existing ? { ...existing, peers, myVirtualIp: virtualIp } : buildBackendNetwork(name, peers, virtualIp);
         });
-        const defaultNet = buildBackendNetwork(backend.status?.network ?? '', peers, virtualIp);
-        if (!updated.find(n => n.name === defaultNet.name)) {
-          updated.push(defaultNet);
+        // Keep any optimistic networks not yet in backend list
+        for (const n of prev) {
+          if (!updated.find(u => u.name === n.name)) {
+            updated.push(n);
+          }
         }
         return updated;
       });
     }
-  }, [useRealBackend, backend.knownNetworks, backend.status, peers, virtualIp]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useRealBackend, backend.connected, backend.knownNetworks.length, backend.status?.network]);
 
   const networks = useRealBackend ? localNetworks : mockNetworks;
 
