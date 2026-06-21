@@ -183,9 +183,6 @@ public sealed class FileShareService
             };
         }
 
-        Console.ForegroundColor = ConsoleColor.Yellow;
-        Console.WriteLine($"  [Share] {senderIp} is sharing: {fileName} ({fileSize} bytes)");
-        Console.ResetColor();
         _logger.LogInformation("File shared by {Ip}: {Name} ({Size})", senderIp, fileName, fileSize);
     }
 
@@ -255,18 +252,10 @@ public sealed class FileShareService
                 File.Move(transfer.TempPath, destPath);
                 _logger.LogInformation("File received: {Name} from {Ip} ({Chunks} chunks, {Size} bytes)",
                     transfer.FileName, senderIp, chunkCount, transfer.BytesReceived);
-
-        Console.ForegroundColor = ConsoleColor.Green;
-        Console.WriteLine($"  [Share] File received: {destPath}");
-        Console.ResetColor();
-        _logger.LogInformation("File received: {Name} from {Ip}", transfer.FileName, senderIp);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to finalize file {Name}", transfer.FileName);
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"  [Share] File receive failed: {transfer.FileName}");
-                Console.ResetColor();
             }
         }
     }

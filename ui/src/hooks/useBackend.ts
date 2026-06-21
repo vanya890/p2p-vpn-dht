@@ -27,11 +27,22 @@ interface BackendDhtNode {
   lastSeen: string;
 }
 
+interface BackendStats {
+  bytesSent: number;
+  bytesReceived: number;
+  packetsSent: number;
+  packetsReceived: number;
+  handshakeCount: number;
+  uptime: number;
+  externalEndpoint?: string;
+}
+
 export function useBackend() {
   const [connected, setConnected] = useState(false);
   const [status, setStatus] = useState<BackendStatus | null>(null);
   const [peers, setPeers] = useState<BackendPeer[]>([]);
   const [dhtNodes, setDhtNodes] = useState<BackendDhtNode[]>([]);
+  const [stats, setStats] = useState<BackendStats | null>(null);
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
@@ -47,6 +58,12 @@ export function useBackend() {
     }, ...prev].slice(0, 200));
   }, []);
 
+  const sendAction = useCallback((action: string, data?: Record<string, unknown>) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ action, ...data }));
+    }
+  }, []);
+
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
 
@@ -57,9 +74,10 @@ export function useBackend() {
       ws.onopen = () => {
         setConnected(true);
         addLog('info', 'Connected to P2P VPN backend', 'BRIDGE');
-        ws.send(JSON.stringify({ action: 'get_status' }));
-        ws.send(JSON.stringify({ action: 'get_peers' }));
-        ws.send(JSON.stringify({ action: 'get_dht' }));
+        sendAction('get_status');
+        sendAction('get_peers');
+        sendAction('get_dht');
+        sendAction('get_stats');
       };
 
       ws.onmessage = (event) => {
@@ -72,6 +90,12 @@ export function useBackend() {
           } else if (data.event === 'peer_disconnected') {
             addLog('warn', `Peer disconnected: ${data.data.virtualIp}`, 'VPN');
             refreshPeers();
+          } else if (data.event === 'stats_update') {
+            setStats(data.data);
+          } else if (data.event === 'chat_message') {
+            addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
+          } else if (data.event === 'file_announced') {
+            addLog('info', `[File] ${data.data.sender} sharing: ${data.data.fileName}`, 'FILE');
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
             setStatus(data);
           } else if (Array.isArray(data) && data.length > 0 && data[0].endpoint !== undefined) {
@@ -96,35 +120,58 @@ export function useBackend() {
     } catch {
       reconnectTimer.current = window.setTimeout(connect, 3000);
     }
-  }, [addLog]);
+  }, [addLog, sendAction]);
 
   const refreshPeers = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ action: 'get_peers' }));
-      wsRef.current.send(JSON.stringify({ action: 'get_status' }));
-    }
-  }, []);
+    sendAction('get_peers');
+    sendAction('get_status');
+  }, [sendAction]);
 
   const refreshAll = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ action: 'get_status' }));
-      wsRef.current.send(JSON.stringify({ action: 'get_peers' }));
-      wsRef.current.send(JSON.stringify({ action: 'get_dht' }));
-    }
-  }, []);
+    sendAction('get_status');
+    sendAction('get_peers');
+    sendAction('get_dht');
+    sendAction('get_stats');
+  }, [sendAction]);
 
   const connectToPeer = useCallback((address: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ action: 'connect', address }));
-      addLog('info', `Connecting to ${address}...`, 'DHT');
-    }
-  }, [addLog]);
+    sendAction('connect', { address });
+    addLog('info', `Connecting to ${address}...`, 'DHT');
+  }, [sendAction, addLog]);
 
   const pingPeer = useCallback((ip: string) => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ action: 'ping', ip }));
-    }
-  }, []);
+    sendAction('ping', { ip });
+  }, [sendAction]);
+
+  const joinNetworkByName = useCallback((name: string) => {
+    sendAction('join_network', { name });
+    addLog('info', `Joining network: ${name}`, 'DHT');
+  }, [sendAction, addLog]);
+
+  const sendChat = useCallback((text: string) => {
+    sendAction('chat', { text });
+    addLog('info', `Chat: ${text}`, 'CHAT');
+  }, [sendAction, addLog]);
+
+  const sendFile = useCallback((ip: string, filePath: string) => {
+    sendAction('send_file', { ip, path: filePath });
+    addLog('info', `Sending file to ${ip}: ${filePath}`, 'FILE');
+  }, [sendAction, addLog]);
+
+  const shareFile = useCallback((filePath: string) => {
+    sendAction('share', { path: filePath });
+    addLog('info', `Sharing file: ${filePath}`, 'FILE');
+  }, [sendAction, addLog]);
+
+  const disconnectPeer = useCallback((ip: string) => {
+    sendAction('disconnect', { ip });
+    addLog('warn', `Disconnecting peer: ${ip}`, 'VPN');
+  }, [sendAction, addLog]);
+
+  const saveConfig = useCallback(() => {
+    sendAction('save_config');
+    addLog('info', 'Config saved', 'SYSTEM');
+  }, [sendAction, addLog]);
 
   useEffect(() => {
     connect();
@@ -141,10 +188,17 @@ export function useBackend() {
     status,
     peers,
     dhtNodes,
+    stats,
     logs,
     addLog,
     connectToPeer,
     pingPeer,
+    joinNetworkByName,
+    sendChat,
+    sendFile,
+    shareFile,
+    disconnectPeer,
+    saveConfig,
     refreshAll,
     refreshPeers
   };

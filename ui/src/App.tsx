@@ -11,7 +11,7 @@ import DHTPanel from './components/DHTPanel';
 import LogPanel from './components/LogPanel';
 import StatsBar from './components/StatsBar';
 import { MOCK_DHT_NODES } from './data/mockData';
-import { LayoutGrid, Activity, ChevronRight, ChevronDown, Wifi, WifiOff } from 'lucide-react';
+import { LayoutGrid, Activity, ChevronRight, ChevronDown, Wifi, WifiOff, MessageSquare } from 'lucide-react';
 
 type Tab = 'peers' | 'dht';
 
@@ -21,16 +21,36 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [tab, setTab] = useState<Tab>('peers');
   const [logExpanded, setLogExpanded] = useState(true);
+  const [chatText, setChatText] = useState('');
 
   const useRealBackend = backend.connected;
   const totalConnected = backend.connected ? backend.peers.length : networks.reduce((sum, n) => sum + n.peers.filter(p => p.status === 'connected').length, 0);
   const displayLogs = useRealBackend ? [...backend.logs, ...mockLogs].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime()).slice(0, 200) : mockLogs;
+
+  const realStats = backend.stats ? {
+    uploadSpeed: formatBytes(backend.stats.bytesSent),
+    downloadSpeed: formatBytes(backend.stats.bytesReceived),
+    totalUp: backend.stats.bytesSent,
+    totalDown: backend.stats.bytesReceived,
+    packetsSent: backend.stats.packetsSent,
+    packetsReceived: backend.stats.packetsReceived,
+    uptime: formatUptime(backend.stats.uptime),
+    encryption: 'AES-256-GCM',
+    protocol: 'P2P/VPN',
+    externalIp: backend.stats.externalEndpoint || 'N/A'
+  } : stats;
 
   useEffect(() => {
     if (useRealBackend && backend.status && selectedNetwork) {
       backend.addLog('info', `Backend connected: ${backend.status.nodeId}`, 'SYSTEM');
     }
   }, [useRealBackend]);
+
+  const handleSendChat = () => {
+    if (!chatText.trim()) return;
+    backend.sendChat(chatText.trim());
+    setChatText('');
+  };
 
   return (
     <div className="h-screen flex flex-col bg-[#131826] overflow-hidden">
@@ -61,7 +81,7 @@ export default function App() {
               <div className="flex-1 overflow-auto bg-[#161b28]">
                 {tab === 'peers' && (
                   useRealBackend
-                    ? <PeerTable peers={backendPeersToFrontend(backend.peers)} myVirtualIp={backend.status?.virtualIp ?? ''} onToggle={() => {}} onDelete={() => {}} />
+                    ? <PeerTable peers={backendPeersToFrontend(backend.peers)} myVirtualIp={backend.status?.virtualIp ?? ''} onToggle={(p) => {}} onDelete={(p) => backend.disconnectPeer(p.virtualIp)} />
                     : <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />
                 )}
                 {tab === 'dht' && (
@@ -70,6 +90,13 @@ export default function App() {
                     : <div className="p-4"><DHTPanel nodes={MOCK_DHT_NODES} /></div>
                 )}
               </div>
+              {useRealBackend && (
+                <div className="flex-shrink-0 border-t border-white/5 bg-[#111520] px-4 py-2 flex items-center gap-2">
+                  <MessageSquare size={14} className="text-gray-500" />
+                  <input value={chatText} onChange={e => setChatText(e.target.value)} onKeyDown={e => e.key === 'Enter' && handleSendChat()} placeholder="Type a message..." className="flex-1 bg-transparent text-sm text-white placeholder-gray-600 outline-none" />
+                  <button onClick={handleSendChat} className="px-3 py-1 text-xs bg-blue-600 hover:bg-blue-500 text-white rounded-lg transition-colors">Send</button>
+                </div>
+              )}
               <div className="flex-shrink-0 border-t border-white/5">
                 <button onClick={() => setLogExpanded(v => !v)} className="w-full flex items-center gap-2 px-4 py-2 bg-[#111520] hover:bg-[#13182a] transition-colors text-left">
                   {logExpanded ? <ChevronDown size={11} className="text-gray-500" /> : <ChevronRight size={11} className="text-gray-500" />}
@@ -78,7 +105,7 @@ export default function App() {
                 </button>
                 {logExpanded && <LogPanel logs={displayLogs} onClear={() => backend.addLog('info', 'Log cleared', 'UI')} />}
               </div>
-              <StatsBar stats={stats} />
+              <StatsBar stats={realStats} />
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center px-8">
@@ -92,9 +119,9 @@ export default function App() {
           )}
         </main>
       </div>
-      {isCreatingNetwork && <NetworkModal mode="create" onClose={() => setIsCreatingNetwork(false)} onCreate={createNetwork} onJoin={joinNetwork} />}
-      {isJoiningNetwork && <NetworkModal mode="join" onClose={() => setIsJoiningNetwork(false)} onCreate={createNetwork} onJoin={joinNetwork} />}
-      {settingsOpen && <SettingsPanel settings={settings} onSave={updateSettings} onClose={() => setSettingsOpen(false)} />}
+      {isCreatingNetwork && <NetworkModal mode="create" onClose={() => setIsCreatingNetwork(false)} onCreate={useRealBackend ? (n, p, d) => { backend.addLog('info', `Network "${n}" created`, 'SYSTEM'); } : createNetwork} onJoin={useRealBackend ? (n, _p) => backend.joinNetworkByName(n) : joinNetwork} />}
+      {isJoiningNetwork && <NetworkModal mode="join" onClose={() => setIsJoiningNetwork(false)} onCreate={useRealBackend ? (n, p, d) => { backend.addLog('info', `Network "${n}" created`, 'SYSTEM'); } : createNetwork} onJoin={useRealBackend ? (n, _p) => backend.joinNetworkByName(n) : joinNetwork} />}
+      {settingsOpen && <SettingsPanel settings={settings} onSave={(s) => { updateSettings(s); if (useRealBackend) backend.saveConfig(); }} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
 }
@@ -106,4 +133,21 @@ function TabBtn({ icon, label, count, active, onClick }: { icon: React.ReactNode
       <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${active ? 'bg-blue-500/20 text-blue-300' : 'bg-white/5 text-gray-500'}`}>{count}</span>
     </button>
   );
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return '0 B';
+  const k = 1024;
+  const sizes = ['B', 'KB', 'MB', 'GB'];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+}
+
+function formatUptime(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return `${h}h ${m}m`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
 }

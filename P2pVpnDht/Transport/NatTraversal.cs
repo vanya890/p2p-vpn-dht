@@ -183,7 +183,7 @@ public sealed class StunClient : IDisposable
 /// <summary>
 /// Manages NAT traversal coordination between peers.
 /// </summary>
-public sealed class NatTraversal
+public sealed class NatTraversal : IDisposable
 {
     private readonly StunClient _stun;
     private readonly UdpTransport _transport;
@@ -208,5 +208,10 @@ public sealed class NatTraversal
     public async Task<bool> TryConnectAsync(IPEndPoint remoteExternal, IPEndPoint remoteLocal, CancellationToken ct = default)
     {
         return await _stun.HolePunchAsync(remoteExternal, remoteLocal, ct);
+    }
+
+    public void Dispose()
+    {
+        _stun.Dispose();
     }
 }
