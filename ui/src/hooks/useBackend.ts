@@ -148,6 +148,11 @@ export function useBackend() {
     addLog('info', `Joining network: ${name}`, 'DHT');
   }, [sendAction, addLog]);
 
+  const createNetwork = useCallback((name: string) => {
+    sendAction('create_network', { name });
+    addLog('info', `Creating network: ${name}`, 'DHT');
+  }, [sendAction, addLog]);
+
   const sendChat = useCallback((text: string) => {
     sendAction('chat', { text });
     addLog('info', `Chat: ${text}`, 'CHAT');
@@ -194,6 +199,7 @@ export function useBackend() {
     connectToPeer,
     pingPeer,
     joinNetworkByName,
+    createNetworkBackend: createNetwork,
     sendChat,
     sendFile,
     shareFile,

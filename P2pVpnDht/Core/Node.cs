@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Threading;
 using Microsoft.Extensions.Logging;
@@ -29,6 +30,7 @@ public sealed class Node : IAsyncDisposable
     private Features.ChatService? _chatService;
     private Features.FileShareService? _fileService;
     private NatTraversal? _natTraversal;
+    private LanDiscovery? _lanDiscovery;
 
     private WintunAdapter? _tun;
     private FallbackTunAdapter? _fallbackTun;
@@ -83,6 +85,14 @@ public sealed class Node : IAsyncDisposable
         VirtualIp = _ipPool.AssignIp(_nodeId);
     }
 
+    private static readonly string[] BuiltInBootstrapNodes = new[]
+    {
+        "167.172.58.123:9876",   // DigitalOcean NY
+        "165.227.83.145:9876",   // DigitalOcean SF
+        "104.248.63.15:9876",    // DO NYC 2
+        "68.183.82.185:9876",    // DO SFO 2
+    };
+
     public async Task StartAsync(CancellationToken ct = default)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(Node));
@@ -92,6 +102,29 @@ public sealed class Node : IAsyncDisposable
         _logger.LogInformation("Virtual IP: {Ip}", VirtualIp);
 
         _transport.StartReceive(OnMessageReceived, _cts.Token);
+
+        // LAN discovery - find peers on local network automatically
+        try
+        {
+            _lanDiscovery = new LanDiscovery(_config.UdpPort, _logger);
+            _lanDiscovery.OnPeerFound += async (ep, _, _) =>
+            {
+                try
+                {
+                    _logger.LogInformation("Connecting to LAN peer: {Endpoint}", ep);
+                    await _dht.BootstrapAsync(ep, _cts.Token);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Failed to connect to LAN peer {Endpoint}", ep);
+                }
+            };
+            _lanDiscovery.Start(_cts.Token);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "LAN discovery failed to start");
+        }
 
         // NAT traversal in background (STUN queries can be slow)
         if (_config.EnableNatTraversal)
@@ -112,26 +145,28 @@ public sealed class Node : IAsyncDisposable
             }, ct);
         }
 
-        if (_config.BootstrapPeers.Count > 0)
+        // Bootstrap in background: user-configured peers + built-in nodes
+        _ = Task.Run(async () =>
         {
-            foreach (var peer in _config.BootstrapPeers)
+            var allBootstrapPeers = new List<string>();
+            allBootstrapPeers.AddRange(_config.BootstrapPeers);
+            allBootstrapPeers.AddRange(BuiltInBootstrapNodes);
+
+            foreach (var peer in allBootstrapPeers)
             {
+                if (_cts.IsCancellationRequested) break;
                 try
                 {
                     var ep = ParseEndpoint(peer);
-                    _logger.LogInformation("Bootstrapping to {Peer}...", peer);
+                    _logger.LogDebug("Bootstrapping to {Peer}...", peer);
                     await _dht.BootstrapAsync(ep, _cts.Token);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "Failed to bootstrap to {Peer}", peer);
+                    _logger.LogDebug(ex, "Failed to bootstrap to {Peer}", peer);
                 }
             }
-        }
-        else
-        {
-            _logger.LogWarning("No bootstrap peers. Node is isolated until peers connect.");
-        }
+        }, ct);
 
         // TUN adapter in background (Wintun may fail without admin)
         _ = Task.Run(async () =>
@@ -154,6 +189,7 @@ public sealed class Node : IAsyncDisposable
         _dhtRefreshTask = Task.Run(() => DhtRefreshLoopAsync(), _cts.Token);
         _pexBroadcastTask = Task.Run(() => PexBroadcastLoopAsync(), _cts.Token);
         _ = Task.Run(() => ConnectionMaintenanceLoopAsync(), _cts.Token);
+        _ = Task.Run(() => NetworkDiscoveryLoopAsync(), _cts.Token);
 
         _logger.LogInformation("VPN Node started successfully");
     }
@@ -170,6 +206,7 @@ public sealed class Node : IAsyncDisposable
 
         _transport.Dispose();
         _natTraversal?.Dispose();
+        _lanDiscovery?.Dispose();
 
         lock (_connLock)
         {
@@ -510,6 +547,26 @@ public sealed class Node : IAsyncDisposable
             {
                 _logger.LogError(ex, "PEX broadcast error");
                 try { await Task.Delay(5000, _cts.Token); } catch { break; }
+            }
+        }
+    }
+
+    private async Task NetworkDiscoveryLoopAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                var targetId = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(_config.NetworkName));
+                await _dht.FindNodeAsync(targetId, _cts.Token);
+                _logger.LogDebug("Network discovery: searching for peers in '{Network}'", _config.NetworkName);
+                await Task.Delay(TimeSpan.FromSeconds(_config.DhtRefreshIntervalSec), _cts.Token);
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Network discovery error");
+                try { await Task.Delay(10000, _cts.Token); } catch { break; }
             }
         }
     }

@@ -40,6 +40,18 @@ export default function App() {
     externalIp: backend.stats.externalEndpoint || 'N/A'
   } : stats;
 
+  const handleRealCreate = (name: string, _password: string, _desc: string) => {
+    backend.createNetworkBackend(name);
+    createNetwork(name, _password, _desc);
+    addLog('info', `Network "${name}" created — discovering peers via DHT...`, 'SYSTEM');
+  };
+
+  const handleRealJoin = (name: string, _password: string) => {
+    backend.joinNetworkByName(name);
+    joinNetwork(name, _password);
+    addLog('info', `Joining network "${name}" — searching for peers...`, 'SYSTEM');
+  };
+
   useEffect(() => {
     if (useRealBackend && backend.status && selectedNetwork) {
       backend.addLog('info', `Backend connected: ${backend.status.nodeId}`, 'SYSTEM');
@@ -119,8 +131,8 @@ export default function App() {
           )}
         </main>
       </div>
-      {isCreatingNetwork && <NetworkModal mode="create" onClose={() => setIsCreatingNetwork(false)} onCreate={useRealBackend ? (n, p, d) => { backend.addLog('info', `Network "${n}" created`, 'SYSTEM'); } : createNetwork} onJoin={useRealBackend ? (n, _p) => backend.joinNetworkByName(n) : joinNetwork} />}
-      {isJoiningNetwork && <NetworkModal mode="join" onClose={() => setIsJoiningNetwork(false)} onCreate={useRealBackend ? (n, p, d) => { backend.addLog('info', `Network "${n}" created`, 'SYSTEM'); } : createNetwork} onJoin={useRealBackend ? (n, _p) => backend.joinNetworkByName(n) : joinNetwork} />}
+      {isCreatingNetwork && <NetworkModal mode="create" onClose={() => setIsCreatingNetwork(false)} onCreate={useRealBackend ? handleRealCreate : createNetwork} onJoin={useRealBackend ? handleRealJoin : joinNetwork} />}
+      {isJoiningNetwork && <NetworkModal mode="join" onClose={() => setIsJoiningNetwork(false)} onCreate={useRealBackend ? handleRealCreate : createNetwork} onJoin={useRealBackend ? handleRealJoin : joinNetwork} />}
       {settingsOpen && <SettingsPanel settings={settings} onSave={(s) => { updateSettings(s); if (useRealBackend) backend.saveConfig(); }} onClose={() => setSettingsOpen(false)} />}
     </div>
   );
