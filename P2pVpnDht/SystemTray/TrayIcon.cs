@@ -77,7 +77,7 @@ public sealed class TrayIcon : IDisposable
     {
         var peerCount = _node.PeerCount;
         var text = $"P2P VPN | {_node.VirtualIp} | {peerCount} peers";
-        if (text.Length > 63) text = text[..63];
+        if (text.Length > Constants.TrayTextMaxLength) text = text[..Constants.TrayTextMaxLength];
 
         _trayIcon.Text = text;
     }

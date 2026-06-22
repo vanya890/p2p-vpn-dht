@@ -15,13 +15,21 @@ public static class Distance
             throw new ArgumentException("NodeID lengths must match");
 
         var result = new byte[a.Length];
-        for (int i = 0; i < a.Length; i++)
-            result[i] = (byte)(a[i] ^ b[i]);
+        Xor(a.AsSpan(), b.AsSpan(), result.AsSpan());
         return result;
     }
 
     /// <summary>
-    /// Сравнивает два расстояния. Возвращает <0 если a < b, 0 если равны, >0 если a > b.
+    /// Вычисляет XOR-расстояние без аллокации.
+    /// </summary>
+    public static void Xor(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b, Span<byte> result)
+    {
+        for (int i = 0; i < a.Length; i++)
+            result[i] = (byte)(a[i] ^ b[i]);
+    }
+
+    /// <summary>
+    /// Сравнивает два расстояния. Возвращает &lt;0 если a &lt; b, 0 если равны, &gt;0 если a &gt; b.
     /// </summary>
     public static int Compare(byte[] a, byte[] b)
     {

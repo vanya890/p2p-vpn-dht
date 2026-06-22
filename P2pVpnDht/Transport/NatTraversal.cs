@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using Microsoft.Extensions.Logging;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Transport;
 
@@ -23,8 +24,6 @@ public sealed class StunClient : IDisposable
         IPAddress.Parse("64.233.160.0"),     // Google STUN (may fail)
     };
 
-    private const int StunPort = 3478;
-
     public StunClient(ILogger logger)
     {
         _logger = logger;
@@ -41,7 +40,7 @@ public sealed class StunClient : IDisposable
         {
             try
             {
-                var result = await QueryStunAsync(new IPEndPoint(server, StunPort), ct);
+                var result = await QueryStunAsync(new IPEndPoint(server, Constants.DefaultStunPort), ct);
                 if (result != null)
                 {
                     _logger.LogInformation("STUN discovered: {External}", result);
@@ -66,7 +65,7 @@ public sealed class StunClient : IDisposable
     public async Task<bool> HolePunchAsync(IPEndPoint remoteExternal, IPEndPoint remoteLocal, CancellationToken ct = default)
     {
         var punchPacket = new byte[8];
-        BinaryPrimitives.WriteInt32BigEndian(punchPacket, 0x50554E43); // "PUNC"
+        BinaryPrimitives.WriteInt32BigEndian(punchPacket, Constants.HolePunchMagic);
 
         var sentCount = 0;
         var receivedCount = 0;
@@ -74,7 +73,7 @@ public sealed class StunClient : IDisposable
         // Send to both external and local addresses
         var targets = new[] { remoteExternal, remoteLocal }.Distinct().ToList();
 
-        for (int attempt = 0; attempt < 10 && !ct.IsCancellationRequested; attempt++)
+        for (int attempt = 0; attempt < Constants.HolePunchAttempts && !ct.IsCancellationRequested; attempt++)
         {
             foreach (var target in targets)
             {
@@ -94,7 +93,7 @@ public sealed class StunClient : IDisposable
                     if (result.Buffer.Length >= 4)
                     {
                         var magic = BinaryPrimitives.ReadInt32BigEndian(result.Buffer);
-                        if (magic == 0x50554E43)
+                        if (magic == Constants.HolePunchMagic)
                         {
                             _logger.LogInformation("Hole punch succeeded with {Remote}", result.RemoteEndPoint);
                             return true;
@@ -105,7 +104,7 @@ public sealed class StunClient : IDisposable
             }
             catch { }
 
-            await Task.Delay(200, ct);
+            await Task.Delay(Constants.HolePunchDelayMs, ct);
         }
 
         _logger.LogDebug("Hole punch completed: sent={Sent}, received={Received}", sentCount, receivedCount);
@@ -116,32 +115,32 @@ public sealed class StunClient : IDisposable
     {
         // STUN Binding Request (RFC 5389)
         var request = new byte[20];
-        BinaryPrimitives.WriteUInt16BigEndian(request, 0x0101); // Binding Request
+        BinaryPrimitives.WriteUInt16BigEndian(request, Constants.StunBindingRequest);
         BinaryPrimitives.WriteUInt16BigEndian(request[2..], 0x0008); // Message length = 8
-        BinaryPrimitives.WriteInt32BigEndian(request[4..], 0x2112A442); // Magic cookie
+        BinaryPrimitives.WriteInt32BigEndian(request[4..], Constants.StunMagicCookie);
         var txId = new byte[12];
         RandomNumberGenerator.Fill(txId);
         txId.CopyTo(request, 8);
 
         // XOR-MAPPED-ADDRESS attribute
         var xorAttr = new byte[12];
-        BinaryPrimitives.WriteUInt16BigEndian(xorAttr, 0x0020); // XOR-MAPPED-ADDRESS
+        BinaryPrimitives.WriteUInt16BigEndian(xorAttr, Constants.StunXorMappedAddress);
         BinaryPrimitives.WriteUInt16BigEndian(xorAttr[2..], 0x0008); // Length = 8
         xorAttr[4] = 0x00; // Reserved
         xorAttr[5] = 0x01; // IPv4
 
-        _udp.Client.ReceiveTimeout = 3000;
+        _udp.Client.ReceiveTimeout = Constants.StunReceiveTimeoutMs;
         await _udp.SendAsync(request, request.Length, server.Address.ToString(), server.Port);
 
-        using var timeoutCts = new CancellationTokenSource(3000);
+        using var timeoutCts = new CancellationTokenSource(Constants.StunReceiveTimeoutMs);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
         var result = await _udp.ReceiveAsync(linkedCts.Token);
 
-        if (result.Buffer.Length < 20) return null;
+        if (result.Buffer.Length < Constants.StunMinResponseSize) return null;
 
         var msgType = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer);
-        if (msgType != 0x0101) return null; // Not a Binding Response
+        if (msgType != Constants.StunBindingRequest) return null;
 
         // Parse XOR-MAPPED-ADDRESS from response
         var offset = 20;
@@ -151,7 +150,7 @@ public sealed class StunClient : IDisposable
             var attrLen = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[(offset + 2)..]);
             offset += 4;
 
-            if (attrType == 0x0020 && attrLen >= 8) // XOR-MAPPED-ADDRESS
+            if (attrType == Constants.StunXorMappedAddress && attrLen >= 8)
             {
                 var family = result.Buffer[offset + 1];
                 if (family == 0x01) // IPv4

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
 using System.Text;
@@ -19,6 +20,8 @@ public sealed class UiBridge : IDisposable
     private readonly List<WebSocket> _clients = new();
     private readonly object _clientsLock = new();
     private readonly int _port;
+    private readonly JsonSerializerOptions _jsonOptions;
+    private readonly ConcurrentDictionary<string, string> _staticJsonCache = new();
     private CancellationTokenSource? _cts;
 
     public UiBridge(Node node, int port, ILogger logger)
@@ -28,6 +31,25 @@ public sealed class UiBridge : IDisposable
         _port = port;
         _httpListener = new HttpListener();
         _httpListener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        _jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+        CacheStaticResponses();
+    }
+
+    private void CacheStaticResponses()
+    {
+        _staticJsonCache["unknown_action"] = JsonSerializer.Serialize(new { error = "unknown action" }, _jsonOptions);
+        _staticJsonCache["no_text"] = JsonSerializer.Serialize(new { error = "no text" }, _jsonOptions);
+        _staticJsonCache["ip_required"] = JsonSerializer.Serialize(new { error = "ip required" }, _jsonOptions);
+        _staticJsonCache["ip_path_required"] = JsonSerializer.Serialize(new { error = "ip and path required" }, _jsonOptions);
+        _staticJsonCache["name_required"] = JsonSerializer.Serialize(new { error = "name required" }, _jsonOptions);
+        _staticJsonCache["no_path"] = JsonSerializer.Serialize(new { error = "no path" }, _jsonOptions);
+    }
+
+    private string GetCachedOrSerialize(string key, object obj)
+    {
+        if (_staticJsonCache.TryGetValue(key, out var cached))
+            return cached;
+        return JsonSerializer.Serialize(obj, _jsonOptions);
     }
 
     public int Port => _port;
@@ -40,9 +62,9 @@ public sealed class UiBridge : IDisposable
 
         _node.OnPeerConnected += conn =>
         {
-            BroadcastEvent("peer_connected", new
+            _ = BroadcastEventAsync("peer_connected", new
             {
-                nodeId = Convert.ToHexString(conn.Record.NodeId)[..16],
+                nodeId = Convert.ToHexString(conn.Record.NodeId)[..Constants.NodeIdDisplayLength],
                 virtualIp = conn.VirtualIp,
                 endpoint = conn.Record.Endpoint.ToString()
             });
@@ -50,14 +72,14 @@ public sealed class UiBridge : IDisposable
 
         _node.OnPeerDisconnected += ip =>
         {
-            BroadcastEvent("peer_disconnected", new { virtualIp = ip });
+            _ = BroadcastEventAsync("peer_disconnected", new { virtualIp = ip });
         };
 
         _ = Task.Run(async () =>
         {
             while (_cts != null && !_cts.IsCancellationRequested)
             {
-                try { await Task.Delay(5000, _cts.Token); BroadcastStats(); }
+                try { await Task.Delay(Constants.StatsBroadcastIntervalMs, _cts.Token); BroadcastStats(); }
                 catch (OperationCanceledException) { break; }
                 catch { }
             }
@@ -99,7 +121,7 @@ public sealed class UiBridge : IDisposable
 
         try
         {
-            var buffer = new byte[4096];
+            var buffer = new byte[Constants.WebSocketReceiveBufferSize];
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
                 var result = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
@@ -148,7 +170,7 @@ public sealed class UiBridge : IDisposable
             var json = JsonSerializer.Serialize(responseObj, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
             var bytes = Encoding.UTF8.GetBytes(json);
             context.Response.ContentType = "application/json";
-            context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
+            context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
             await context.Response.OutputStream.WriteAsync(bytes, ct);
             context.Response.Close();
             return;
@@ -177,7 +199,7 @@ public sealed class UiBridge : IDisposable
             var fileBytes = await File.ReadAllBytesAsync(fullPath, ct);
             context.Response.ContentType = contentType;
             context.Response.ContentLength64 = fileBytes.Length;
-            context.Response.Headers.Add("Access-Control-Allow-Origin", "*");
+            context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
             await context.Response.OutputStream.WriteAsync(fileBytes, ct);
             context.Response.Close();
         }
@@ -213,11 +235,11 @@ public sealed class UiBridge : IDisposable
 
             return action switch
             {
-                "get_status" => JsonSerializer.Serialize(GetStatus()),
-                "get_peers" => JsonSerializer.Serialize(GetPeers()),
-                "get_config" => JsonSerializer.Serialize(GetConfig()),
-                "get_dht" => JsonSerializer.Serialize(GetDhtInfo()),
-                "get_stats" => JsonSerializer.Serialize(GetStats()),
+                "get_status" => JsonSerializer.Serialize(GetStatus(), _jsonOptions),
+                "get_peers" => JsonSerializer.Serialize(GetPeers(), _jsonOptions),
+                "get_config" => JsonSerializer.Serialize(GetConfig(), _jsonOptions),
+                "get_dht" => JsonSerializer.Serialize(GetDhtInfo(), _jsonOptions),
+                "get_stats" => JsonSerializer.Serialize(GetStats(), _jsonOptions),
                 "connect" => HandleConnect(root),
                 "ping" => HandlePing(root),
                 "chat" => HandleChat(root),
@@ -227,13 +249,14 @@ public sealed class UiBridge : IDisposable
                 "save_config" => HandleSaveConfig(root),
                 "join_network" => HandleJoinNetwork(root),
                 "create_network" => HandleCreateNetwork(root),
-                "get_networks" => JsonSerializer.Serialize(GetKnownNetworks()),
-                _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" })
+                "get_networks" => JsonSerializer.Serialize(GetKnownNetworks(), _jsonOptions),
+                "remove_network" => HandleRemoveNetwork(root),
+                _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
         catch (Exception ex)
         {
-            return JsonSerializer.Serialize(new { error = ex.Message });
+            return JsonSerializer.Serialize(new { error = ex.Message }, _jsonOptions);
         }
     }
 
@@ -256,42 +279,42 @@ public sealed class UiBridge : IDisposable
                 _logger.LogError(ex, "Connect error");
             }
         });
-        return JsonSerializer.Serialize(new { ok = true, message = $"Connecting to {address}" });
+        return JsonSerializer.Serialize(new { ok = true, message = $"Connecting to {address}" }, _jsonOptions);
     }
 
     private string HandlePing(JsonElement root)
     {
         var ip = root.GetProperty("ip").GetString() ?? "";
         _ = _node.SendDataAsync(ip, new byte[28]);
-        return JsonSerializer.Serialize(new { ok = true });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
     private string HandleChat(JsonElement root)
     {
         var text = root.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(text))
-            return JsonSerializer.Serialize(new { error = "no text" });
+            return GetCachedOrSerialize("no_text", new { error = "no text" });
 
         _ = Task.Run(async () =>
         {
             try { await _node.Chat!.SendAsync(text); }
             catch (Exception ex) { _logger.LogError(ex, "Chat send error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, text });
+        return JsonSerializer.Serialize(new { ok = true, text }, _jsonOptions);
     }
 
     private string HandleShare(JsonElement root)
     {
         var filePath = root.TryGetProperty("path", out var p) ? p.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(filePath))
-            return JsonSerializer.Serialize(new { error = "no path" });
+            return GetCachedOrSerialize("no_path", new { error = "no path" });
 
         _ = Task.Run(async () =>
         {
             try { await _node.FileShare!.ShareFileAsync(filePath); }
             catch (Exception ex) { _logger.LogError(ex, "Share error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, path = filePath });
+        return JsonSerializer.Serialize(new { ok = true, path = filePath }, _jsonOptions);
     }
 
     private string HandleSendFile(JsonElement root)
@@ -299,28 +322,28 @@ public sealed class UiBridge : IDisposable
         var ip = root.TryGetProperty("ip", out var ipEl) ? ipEl.GetString() ?? "" : "";
         var path = root.TryGetProperty("path", out var pEl) ? pEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(ip) || string.IsNullOrEmpty(path))
-            return JsonSerializer.Serialize(new { error = "ip and path required" });
+            return GetCachedOrSerialize("ip_path_required", new { error = "ip and path required" });
 
         _ = Task.Run(async () =>
         {
             try { await _node.FileShare!.SendFileAsync(ip, path); }
             catch (Exception ex) { _logger.LogError(ex, "Send file error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, ip, path });
+        return JsonSerializer.Serialize(new { ok = true, ip, path }, _jsonOptions);
     }
 
     private string HandleDisconnect(JsonElement root)
     {
         var ip = root.TryGetProperty("ip", out var ipEl) ? ipEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(ip))
-            return JsonSerializer.Serialize(new { error = "ip required" });
+            return GetCachedOrSerialize("ip_required", new { error = "ip required" });
 
         _ = Task.Run(async () =>
         {
             try { await _node.DisconnectPeerAsync(ip); }
             catch (Exception ex) { _logger.LogError(ex, "Disconnect error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, ip });
+        return JsonSerializer.Serialize(new { ok = true, ip }, _jsonOptions);
     }
 
     private string HandleSaveConfig(JsonElement root)
@@ -328,11 +351,11 @@ public sealed class UiBridge : IDisposable
         try
         {
             PersistentConfig.Save(_node.Config);
-            return JsonSerializer.Serialize(new { ok = true });
+            return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
         }
         catch (Exception ex)
         {
-            return JsonSerializer.Serialize(new { error = ex.Message });
+            return JsonSerializer.Serialize(new { error = ex.Message }, _jsonOptions);
         }
     }
 
@@ -340,7 +363,7 @@ public sealed class UiBridge : IDisposable
     {
         var name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(name))
-            return JsonSerializer.Serialize(new { error = "name required" });
+            return GetCachedOrSerialize("name_required", new { error = "name required" });
 
         _ = Task.Run(async () =>
         {
@@ -351,14 +374,14 @@ public sealed class UiBridge : IDisposable
             }
             catch (Exception ex) { _logger.LogError(ex, "Join network error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, name });
+        return JsonSerializer.Serialize(new { ok = true, name }, _jsonOptions);
     }
 
     private string HandleCreateNetwork(JsonElement root)
     {
         var name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(name))
-            return JsonSerializer.Serialize(new { error = "name required" });
+            return GetCachedOrSerialize("name_required", new { error = "name required" });
 
         _ = Task.Run(async () =>
         {
@@ -371,13 +394,24 @@ public sealed class UiBridge : IDisposable
             }
             catch (Exception ex) { _logger.LogError(ex, "Create network error"); }
         });
-        return JsonSerializer.Serialize(new { ok = true, name, virtualIp = _node.VirtualIp });
+        return JsonSerializer.Serialize(new { ok = true, name, virtualIp = _node.VirtualIp }, _jsonOptions);
     }
 
     private object GetKnownNetworks() => new
     {
         networks = _node.NetworkStore.Networks.ToList()
     };
+
+    private string HandleRemoveNetwork(JsonElement root)
+    {
+        var name = root.TryGetProperty("name", out var nameEl) ? nameEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(name))
+            return GetCachedOrSerialize("name_required", new { error = "name required" });
+
+        _node.NetworkStore.Remove(name);
+        _logger.LogInformation("Removed network: {Network}", name);
+        return JsonSerializer.Serialize(new { ok = true, name }, _jsonOptions);
+    }
 
     private object GetStatus() => new
     {
@@ -389,9 +423,11 @@ public sealed class UiBridge : IDisposable
         udpPort = _node.Config.UdpPort
     };
 
-    private object GetPeers() => _node.Connections.Select(kv => new
+    private object GetPeers() => _node.Connections
+        .Where(kv => kv.Value.Record.NodeId.Any(b => b != 0))
+        .Select(kv => new
     {
-        nodeId = kv.Key[..16],
+        nodeId = kv.Key[..Constants.NodeIdDisplayLength],
         virtualIp = kv.Value.VirtualIp,
         endpoint = kv.Value.Record.Endpoint.ToString(),
         isAlive = kv.Value.IsAlive,
@@ -412,7 +448,7 @@ public sealed class UiBridge : IDisposable
         totalPeers = _node.Dht.PeerCount,
         peers = _node.Dht.GetKnownPeers().Select(p => new
         {
-            nodeId = Convert.ToHexString(p.NodeId)[..16],
+            nodeId = Convert.ToHexString(p.NodeId)[..Constants.NodeIdDisplayLength],
             endpoint = p.Endpoint.ToString(),
             isAlive = p.IsAlive,
             lastSeen = p.LastSeen
@@ -432,33 +468,38 @@ public sealed class UiBridge : IDisposable
 
     private void BroadcastStats()
     {
-        BroadcastEvent("stats_update", GetStats());
+        _ = BroadcastEventAsync("stats_update", GetStats());
     }
 
-    private void BroadcastEvent(string eventType, object data)
+    private ValueTask BroadcastEventAsync(string eventType, object data)
     {
         var json = JsonSerializer.Serialize(new
         {
             @event = eventType,
             data,
             timestamp = DateTime.UtcNow
-        }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+        }, _jsonOptions);
 
         var bytes = Encoding.UTF8.GetBytes(json);
 
+        WebSocket[] snapshot;
         lock (_clientsLock)
         {
-            foreach (var ws in _clients.ToArray())
-            {
-                if (ws.State != WebSocketState.Open) continue;
-                try
-                {
-                    var sendTask = ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
-                    sendTask.Wait(1000);
-                }
-                catch { }
-            }
+            snapshot = _clients.ToArray();
         }
+
+        foreach (var ws in snapshot)
+        {
+            if (ws.State != WebSocketState.Open) continue;
+            try
+            {
+                var sendTask = ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
+                    sendTask.Wait(Constants.BroadcastWaitTimeoutMs);
+            }
+            catch { }
+        }
+
+        return ValueTask.CompletedTask;
     }
 
     public void Dispose()

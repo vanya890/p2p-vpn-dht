@@ -1,3 +1,5 @@
+using P2pVpnDht.Core;
+
 namespace P2pVpnDht.Dht;
 
 /// <summary>
@@ -9,23 +11,28 @@ public sealed class KBucket
     private readonly LinkedList<NodeRecord> _records = new();
     private readonly object _lock = new();
 
-    public KBucket(int k = 20) => _k = k;
+    public DateTime CreatedAt { get; } = DateTime.UtcNow;
+    public DateTime LastRefreshed { get; private set; } = DateTime.UtcNow;
+
+    public KBucket(int k = Constants.DhtKBucketSize) => _k = k;
 
     public bool AddOrUpdate(NodeRecord record)
     {
         lock (_lock)
         {
-            var existing = Find(record.NodeId);
+            var existing = FindCore(record.NodeId);
             if (existing != null)
             {
                 _records.Remove(existing);
                 _records.AddLast(record with { LastSeen = DateTime.UtcNow, LastResponded = record.LastResponded, FailedPings = 0 });
+                LastRefreshed = DateTime.UtcNow;
                 return true;
             }
 
             if (_records.Count < _k)
             {
                 _records.AddLast(record);
+                LastRefreshed = DateTime.UtcNow;
                 return true;
             }
 
@@ -34,6 +41,7 @@ public sealed class KBucket
             {
                 _records.RemoveFirst();
                 _records.AddLast(record);
+                LastRefreshed = DateTime.UtcNow;
                 return true;
             }
 
@@ -44,12 +52,15 @@ public sealed class KBucket
     public NodeRecord? Find(byte[] nodeId)
     {
         lock (_lock)
-        {
-            foreach (var r in _records)
-                if (r.NodeId.AsSpan().SequenceEqual(nodeId))
-                    return r;
-            return null;
-        }
+            return FindCore(nodeId);
+    }
+
+    private NodeRecord? FindCore(byte[] nodeId)
+    {
+        foreach (var r in _records)
+            if (r.NodeId.AsSpan().SequenceEqual(nodeId))
+                return r;
+        return null;
     }
 
     public IReadOnlyList<NodeRecord> GetRecords()
@@ -62,7 +73,7 @@ public sealed class KBucket
     {
         lock (_lock)
         {
-            var existing = Find(nodeId);
+            var existing = FindCore(nodeId);
             if (existing != null)
             {
                 _records.Remove(existing);
@@ -71,5 +82,25 @@ public sealed class KBucket
         }
     }
 
+    public int PurgeStale()
+    {
+        lock (_lock)
+        {
+            var toRemove = new List<LinkedListNode<NodeRecord>>();
+            var current = _records.First;
+            while (current != null)
+            {
+                if (!current.Value.IsAlive && current.Value.FailedPings >= 3)
+                    toRemove.Add(current);
+                current = current.Next;
+            }
+            foreach (var node in toRemove)
+                _records.Remove(node);
+            return toRemove.Count;
+        }
+    }
+
     public int Count { get { lock (_lock) return _records.Count; } }
+
+    public bool IsStale => (DateTime.UtcNow - LastRefreshed).TotalMinutes > 30;
 }

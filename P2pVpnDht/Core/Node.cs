@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -26,7 +28,11 @@ public sealed class Node : IAsyncDisposable
     private readonly Dictionary<string, PeerConnection> _connections = new();
     private readonly Dictionary<string, string> _ipToNodeId = new();
     private readonly Dictionary<string, CipherSession> _cipherSessions = new();
+    private readonly Dictionary<string, CipherSession> _endpointToSession = new();
     private readonly object _connLock = new();
+    private readonly NetworkStore _networkStore = new();
+    private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _rateLimiter = new();
+    private const int MaxMessagesPerIpPerSecond = 100;
     private Features.ChatService? _chatService;
     private Features.FileShareService? _fileService;
     private NatTraversal? _natTraversal;
@@ -47,7 +53,7 @@ public sealed class Node : IAsyncDisposable
 
     public byte[] NodeId => _nodeId;
     public KeyPair Keys => _keys;
-    public string NodeIdHex => Convert.ToHexString(_nodeId)[..16];
+    public string NodeIdHex => Convert.ToHexString(_nodeId)[..Constants.NodeIdDisplayLength];
     public string VirtualIp { get; private set; } = "";
     public int PeerCount { get { lock (_connLock) return _connections.Count; } }
     public IReadOnlyDictionary<string, PeerConnection> Connections { get { lock (_connLock) return _connections.ToDictionary(kv => kv.Key, kv => kv.Value); } }
@@ -56,6 +62,7 @@ public sealed class Node : IAsyncDisposable
     public Config Config => _config;
     public Features.ChatService? Chat => _chatService;
     public Features.FileShareService? FileShare => _fileService;
+    public NetworkStore NetworkStore => _networkStore;
 
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long BytesReceived => Interlocked.Read(ref _bytesReceived);
@@ -85,14 +92,6 @@ public sealed class Node : IAsyncDisposable
         VirtualIp = _ipPool.AssignIp(_nodeId);
     }
 
-    private static readonly string[] BuiltInBootstrapNodes = new[]
-    {
-        "167.172.58.123:9876",   // DigitalOcean NY
-        "165.227.83.145:9876",   // DigitalOcean SF
-        "104.248.63.15:9876",    // DO NYC 2
-        "68.183.82.185:9876",    // DO SFO 2
-    };
-
     public async Task StartAsync(CancellationToken ct = default)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(Node));
@@ -103,7 +102,6 @@ public sealed class Node : IAsyncDisposable
 
         _transport.StartReceive(OnMessageReceived, _cts.Token);
 
-        // LAN discovery - find peers on local network automatically
         try
         {
             _lanDiscovery = new LanDiscovery(_config.UdpPort, _logger);
@@ -126,7 +124,6 @@ public sealed class Node : IAsyncDisposable
             _logger.LogWarning(ex, "LAN discovery failed to start");
         }
 
-        // NAT traversal in background (STUN queries can be slow)
         if (_config.EnableNatTraversal)
         {
             _ = Task.Run(async () =>
@@ -145,30 +142,31 @@ public sealed class Node : IAsyncDisposable
             }, ct);
         }
 
-        // Bootstrap in background: user-configured peers + built-in nodes
-        _ = Task.Run(async () =>
+        if (_config.BootstrapPeers.Count > 0)
         {
-            var allBootstrapPeers = new List<string>();
-            allBootstrapPeers.AddRange(_config.BootstrapPeers);
-            allBootstrapPeers.AddRange(BuiltInBootstrapNodes);
-
-            foreach (var peer in allBootstrapPeers)
+            _ = Task.Run(async () =>
             {
-                if (_cts.IsCancellationRequested) break;
-                try
+                foreach (var peer in _config.BootstrapPeers)
                 {
-                    var ep = ParseEndpoint(peer);
-                    _logger.LogDebug("Bootstrapping to {Peer}...", peer);
-                    await _dht.BootstrapAsync(ep, _cts.Token);
+                    if (_cts.IsCancellationRequested) break;
+                    try
+                    {
+                        var ep = ParseEndpoint(peer);
+                        _logger.LogDebug("Bootstrapping to {Peer}...", peer);
+                        await _dht.BootstrapAsync(ep, _cts.Token);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogDebug(ex, "Failed to bootstrap to {Peer}", peer);
+                    }
                 }
-                catch (Exception ex)
-                {
-                    _logger.LogDebug(ex, "Failed to bootstrap to {Peer}", peer);
-                }
-            }
-        }, ct);
+            }, ct);
+        }
+        else
+        {
+            _logger.LogWarning("No bootstrap peers configured. Using LAN discovery only. To connect to remote peers, add --bootstrap <ip:port>.");
+        }
 
-        // TUN adapter in background (Wintun may fail without admin)
         _ = Task.Run(async () =>
         {
             try
@@ -223,12 +221,26 @@ public sealed class Node : IAsyncDisposable
         await _dht.FindNodeAsync(targetId, ct);
     }
 
+    private bool IsRateLimited(string ip)
+    {
+        var now = Environment.TickCount64;
+        var entry = _rateLimiter.AddOrUpdate(ip,
+            _ => (1, now),
+            (_, existing) =>
+            {
+                if (now - existing.WindowStartMs > 1000)
+                    return (1, now);
+                return (existing.Count + 1, existing.WindowStartMs);
+            });
+        return entry.Count > MaxMessagesPerIpPerSecond;
+    }
+
     public async Task SendDataAsync(string virtualIp, byte[] data, CancellationToken ct = default)
     {
         string? nodeIdKey;
         lock (_connLock)
         {
-            nodeIdKey = _ipToNodeId.FirstOrDefault(kv => kv.Key == virtualIp).Value;
+            _ipToNodeId.TryGetValue(virtualIp, out nodeIdKey);
         }
 
         if (nodeIdKey == null) return;
@@ -243,7 +255,7 @@ public sealed class Node : IAsyncDisposable
         {
             var encrypted = session.Encrypt(data);
             var msg = new byte[1 + encrypted.Length];
-            msg[0] = 0x03;
+            msg[0] = Constants.MsgVpnData;
             encrypted.CopyTo(msg, 1);
 
             var nodeId = Convert.FromHexString(nodeIdKey);
@@ -257,10 +269,6 @@ public sealed class Node : IAsyncDisposable
         }
     }
 
-    /// <summary>
-    /// Sends a raw message directly to a peer by UDP (not through VPN tunnel).
-    /// Used for chat, file sharing, and other application-level messages.
-    /// </summary>
     public async Task SendMessageToPeerAsync(IPEndPoint endpoint, byte[] data, CancellationToken ct = default)
     {
         await _transport.SendAsync(endpoint, data, ct);
@@ -268,21 +276,31 @@ public sealed class Node : IAsyncDisposable
         Interlocked.Increment(ref _packetsSent);
     }
 
-    /// <summary>
-    /// Sends a raw message to all connected peers by UDP.
-    /// </summary>
     public async Task BroadcastMessageAsync(byte[] data, CancellationToken ct = default)
     {
-        foreach (var conn in _connections.Values)
+        PeerConnection[] snapshot;
+        lock (_connLock)
         {
-            try
-            {
-                await _transport.SendAsync(conn.Record.Endpoint, data, ct);
-                Interlocked.Add(ref _bytesSent, data.Length);
-                Interlocked.Increment(ref _packetsSent);
-            }
-            catch { }
+            snapshot = _connections.Values.ToArray();
         }
+
+        var tasks = new List<Task>(snapshot.Length);
+        foreach (var conn in snapshot)
+        {
+            tasks.Add(SendToPeerSafe(conn, data, ct));
+        }
+        await Task.WhenAll(tasks);
+    }
+
+    private async Task SendToPeerSafe(PeerConnection conn, byte[] data, CancellationToken ct)
+    {
+        try
+        {
+            await _transport.SendAsync(conn.Record.Endpoint, data, ct);
+            Interlocked.Add(ref _bytesSent, data.Length);
+            Interlocked.Increment(ref _packetsSent);
+        }
+        catch { }
     }
 
     private async Task StartTunAdapter()
@@ -292,13 +310,13 @@ public sealed class Node : IAsyncDisposable
             _tun = new WintunAdapter(
                 $"P2PVPN-{_config.NetworkName}",
                 VirtualIp,
-                "255.255.255.0",
+                Constants.SubnetMask,
                 _config.Mtu,
                 _logger);
 
             _tun.OnPacketReceived = async packet =>
             {
-                if (packet.Length < 20) return;
+                if (packet.Length < Constants.MinIpHeaderSize) return;
                 var destIp = ExtractDestIp(packet);
                 if (destIp != null && _ipPool.IsInSubnet(destIp))
                     await RoutePacketAsync(packet, destIp);
@@ -313,7 +331,7 @@ public sealed class Node : IAsyncDisposable
             _fallbackTun = new FallbackTunAdapter(VirtualIp, _logger);
             _fallbackTun.OnPacketReceived = async packet =>
             {
-                if (packet.Length < 20) return;
+                if (packet.Length < Constants.MinIpHeaderSize) return;
                 var destIp = ExtractDestIp(packet);
                 if (destIp != null && _ipPool.IsInSubnet(destIp))
                     await RoutePacketAsync(packet, destIp);
@@ -327,7 +345,7 @@ public sealed class Node : IAsyncDisposable
         string? targetNodeIdKey;
         lock (_connLock)
         {
-            targetNodeIdKey = _ipToNodeId.FirstOrDefault(kv => kv.Key == destIp).Value;
+            _ipToNodeId.TryGetValue(destIp, out targetNodeIdKey);
         }
 
         if (targetNodeIdKey == null) return;
@@ -342,8 +360,8 @@ public sealed class Node : IAsyncDisposable
         {
             var encrypted = session.Encrypt(packet);
             var msg = new byte[1 + encrypted.Length];
-            msg[0] = 0x03;
-            encrypted.CopyTo(msg, 1);
+            msg[0] = Constants.MsgVpnData;
+            encrypted.CopyTo(msg.AsSpan(1));
 
             var nodeId = Convert.FromHexString(targetNodeIdKey);
             var record = _dht.FindNodeRecord(nodeId);
@@ -356,6 +374,13 @@ public sealed class Node : IAsyncDisposable
     {
         if (data.Length < 2) return;
 
+        var remoteKey = remote.ToString();
+        if (IsRateLimited(remoteKey))
+        {
+            _logger.LogDebug("Rate limited messages from {Remote}", remote);
+            return;
+        }
+
         Interlocked.Add(ref _bytesReceived, data.Length);
         Interlocked.Increment(ref _packetsReceived);
 
@@ -364,35 +389,27 @@ public sealed class Node : IAsyncDisposable
 
         switch (type)
         {
-            case 0x01: await _dht.HandleMessageAsync(remote, payload); break;
-            case 0x02: await _pex.HandleMessageAsync(remote, payload); break;
-            case 0x03: await HandleVpnDataAsync(remote, payload); break;
-            case 0x04: _chatService?.HandleMessage(data); break;
-            case 0x05:
-            case 0x06:
-            case 0x07: _fileService?.HandleMessage(data, remote.ToString()); break;
-            case 0x10: await HandleHandshakeInitAsync(remote, payload); break;
-            case 0x11: await HandleHandshakeResponseAsync(remote, payload); break;
-            case 0x20: HandleNatPing(remote, payload); break;
+            case Constants.MsgDht: await _dht.HandleMessageAsync(remote, payload); break;
+            case Constants.MsgPex: await _pex.HandleMessageAsync(remote, payload); break;
+            case Constants.MsgVpnData: await HandleVpnDataAsync(remote, payload); break;
+            case Constants.MsgChat: _chatService?.HandleMessage(data); break;
+            case Constants.MsgFileAnnounce:
+            case Constants.MsgFileChunk:
+            case Constants.MsgFileDone: _fileService?.HandleMessage(data, remote.ToString()); break;
+            case Constants.MsgHandshakeInit: await HandleHandshakeInitAsync(remote, payload); break;
+            case Constants.MsgHandshakeResponse: await HandleHandshakeResponseAsync(remote, payload); break;
+            case Constants.MsgNatPing: HandleNatPing(remote, payload); break;
         }
     }
 
     private async Task HandleVpnDataAsync(IPEndPoint remote, byte[] encrypted)
     {
         CipherSession? session = null;
+        var remoteKey = remote.ToString();
 
         lock (_connLock)
         {
-            foreach (var kv in _cipherSessions)
-            {
-                var nodeId = Convert.FromHexString(kv.Key);
-                var record = _dht.FindNodeRecord(nodeId);
-                if (record != null && record.Endpoint.Equals(remote))
-                {
-                    session = kv.Value;
-                    break;
-                }
-            }
+            _endpointToSession.TryGetValue(remoteKey, out session);
         }
 
         if (session == null) return;
@@ -420,14 +437,16 @@ public sealed class Node : IAsyncDisposable
 
         var remoteNodeId = handshake.LocalPublicKey;
         var key = Convert.ToHexString(remoteNodeId);
+        var remoteKey = remote.ToString();
 
         lock (_connLock)
         {
             _cipherSessions[key] = session;
+            _endpointToSession[remoteKey] = session;
         }
 
         var msg = new byte[1 + response.Length];
-        msg[0] = 0x11;
+        msg[0] = Constants.MsgHandshakeResponse;
         response.CopyTo(msg, 1);
         await _transport.SendAsync(remote, msg, _cts.Token);
 
@@ -441,10 +460,12 @@ public sealed class Node : IAsyncDisposable
 
         _pendingHandshake.CompleteInitiator(payload);
         var session = CipherSession.FromSharedSecret(_pendingHandshake.GetSharedSecret(), true);
+        var remoteKey = remote.ToString();
 
         lock (_connLock)
         {
             _cipherSessions[_pendingHandshakePeerKey!] = session;
+            _endpointToSession[remoteKey] = session;
         }
 
         _logger.LogInformation("Handshake response processed from {Remote}", remote);
@@ -466,7 +487,7 @@ public sealed class Node : IAsyncDisposable
         _pendingHandshakePeerKey = key;
 
         var msg = new byte[1 + message.Length];
-        msg[0] = 0x10;
+        msg[0] = Constants.MsgHandshakeInit;
         message.CopyTo(msg, 1);
         await _transport.SendAsync(remote, msg, ct);
 
@@ -480,12 +501,13 @@ public sealed class Node : IAsyncDisposable
 
         lock (_connLock)
         {
-            peerKey = _ipToNodeId.FirstOrDefault(kv => kv.Key == virtualIp).Value;
+            _ipToNodeId.TryGetValue(virtualIp, out peerKey);
             if (peerKey != null && _connections.TryGetValue(peerKey, out conn))
             {
                 _ipToNodeId.Remove(virtualIp);
                 _cipherSessions.Remove(peerKey);
                 _connections.Remove(peerKey);
+                _endpointToSession.Remove(conn.Record.Endpoint.ToString());
                 _ipPool.ReleaseIp(Convert.FromHexString(peerKey));
             }
         }
@@ -503,12 +525,11 @@ public sealed class Node : IAsyncDisposable
 
     private void HandleNatPing(IPEndPoint remote, byte[] payload)
     {
-        // NAT ping: respond with pong (0x21) so remote can learn our endpoint
         _logger.LogDebug("NAT ping from {Remote}", remote);
         _ = Task.Run(async () =>
         {
             var pong = new byte[1 + payload.Length];
-            pong[0] = 0x21;
+            pong[0] = Constants.MsgNatPong;
             payload.CopyTo(pong, 1);
             try { await _transport.SendAsync(remote, pong, _cts.Token); } catch { }
         });
@@ -527,7 +548,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "DHT refresh error");
-                try { await Task.Delay(5000, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
         }
     }
@@ -546,7 +567,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "PEX broadcast error");
-                try { await Task.Delay(5000, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
         }
     }
@@ -566,7 +587,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Network discovery error");
-                try { await Task.Delay(10000, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
         }
     }
@@ -577,50 +598,50 @@ public sealed class Node : IAsyncDisposable
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(30), _cts.Token);
+                await Task.Delay(TimeSpan.FromSeconds(Constants.ConnectionMaintenanceIntervalSec), _cts.Token);
 
                 var peers = _dht.GetKnownPeers();
-                foreach (var peer in peers)
-                {
-                    var peerKey = Convert.ToHexString(peer.NodeId);
-                    lock (_connLock)
-                    {
-                        if (_connections.ContainsKey(peerKey)) continue;
-                    }
 
-                    var peerIp = _ipPool.AssignIp(peer.NodeId);
-                    var conn = new PeerConnection(peer, peerIp);
-                    lock (_connLock)
+                var newConnections = new List<(NodeRecord Peer, string PeerKey, string PeerIp, PeerConnection Conn)>();
+                lock (_connLock)
+                {
+                    foreach (var peer in peers)
                     {
+                        var peerKey = Convert.ToHexString(peer.NodeId);
+                        if (_connections.ContainsKey(peerKey)) continue;
+
+                        var peerIp = _ipPool.AssignIp(peer.NodeId);
+                        var conn = new PeerConnection(peer, peerIp);
                         _connections[peerKey] = conn;
                         _ipToNodeId[peerIp] = peerKey;
+                        newConnections.Add((peer, peerKey, peerIp, conn));
                     }
+                }
 
+                foreach (var (peer, peerKey, peerIp, conn) in newConnections)
+                {
                     _logger.LogInformation("New peer: {Peer} -> {Ip}", peer, peerIp);
                     OnPeerConnected?.Invoke(conn);
+                }
 
+                var holePunchTasks = new List<Task>();
+                foreach (var entry in newConnections)
+                {
                     if (_natTraversal?.ExternalEndpoint != null && _natTraversal.ExternalEndpoint.Port != 0)
                     {
-                        try
-                        {
-                            _logger.LogInformation("Attempting NAT hole punch to {Peer}", peer.Endpoint);
-                            var punched = await _natTraversal.TryConnectAsync(_natTraversal.ExternalEndpoint, peer.Endpoint, _cts.Token);
-                            if (punched)
-                                _logger.LogInformation("Hole punch succeeded with {Peer}", peer.Endpoint);
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogDebug(ex, "Hole punch attempt failed for {Peer}", peer.Endpoint);
-                        }
+                        holePunchTasks.Add(TryHolePunch(entry.Peer));
                     }
-
-                    try
-                    {
-                        var remotePubKey = peer.NodeId;
-                        await InitiateHandshakeAsync(peer.Endpoint, remotePubKey, _cts.Token);
-                    }
-                    catch { }
                 }
+                if (holePunchTasks.Count > 0)
+                    await Task.WhenAll(holePunchTasks);
+
+                var handshakeTasks = new List<Task>();
+                foreach (var entry in newConnections)
+                {
+                    handshakeTasks.Add(TryInitHandshake(entry.Peer));
+                }
+                if (handshakeTasks.Count > 0)
+                    await Task.WhenAll(handshakeTasks);
 
                 lock (_connLock)
                 {
@@ -630,6 +651,7 @@ public sealed class Node : IAsyncDisposable
                         var conn = _connections[pk];
                         _ipToNodeId.Remove(conn.VirtualIp);
                         _cipherSessions.Remove(pk);
+                        _endpointToSession.Remove(conn.Record.Endpoint.ToString());
                         _connections.Remove(pk);
                         _ipPool.ReleaseIp(Convert.FromHexString(pk));
                         OnPeerDisconnected?.Invoke(conn.VirtualIp);
@@ -641,14 +663,38 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Connection maintenance error");
-                try { await Task.Delay(10000, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
         }
     }
 
+    private async Task TryHolePunch(NodeRecord peer)
+    {
+        try
+        {
+            _logger.LogInformation("Attempting NAT hole punch to {Peer}", peer.Endpoint);
+            var punched = await _natTraversal!.TryConnectAsync(_natTraversal.ExternalEndpoint!, peer.Endpoint, _cts.Token);
+            if (punched)
+                _logger.LogInformation("Hole punch succeeded with {Peer}", peer.Endpoint);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Hole punch attempt failed for {Peer}", peer.Endpoint);
+        }
+    }
+
+    private async Task TryInitHandshake(NodeRecord peer)
+    {
+        try
+        {
+            await InitiateHandshakeAsync(peer.Endpoint, peer.NodeId, _cts.Token);
+        }
+        catch { }
+    }
+
     private static string? ExtractDestIp(byte[] packet)
     {
-        if (packet.Length < 20) return null;
+        if (packet.Length < Constants.MinIpHeaderSize) return null;
         var version = (packet[0] >> 4) & 0x0F;
         if (version != 4) return null;
         return $"{packet[16]}.{packet[17]}.{packet[18]}.{packet[19]}";

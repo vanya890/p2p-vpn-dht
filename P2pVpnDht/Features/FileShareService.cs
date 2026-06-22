@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Text;
 using Microsoft.Extensions.Logging;
@@ -28,15 +29,13 @@ public sealed class FileShareService
         get { lock (_lock) return _activeTransfers.Values.ToList(); }
     }
 
-    private const int ChunkSize = 4096;
-
     public FileShareService(Node node, ILogger logger, string? sharedDir = null)
     {
         _node = node;
         _logger = logger;
         _sharedDir = sharedDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "P2pVpnDht", "shared");
+            Constants.AppDataFolder, "shared");
         _tempDir = Path.Combine(_sharedDir, ".temp");
         Directory.CreateDirectory(_sharedDir);
         Directory.CreateDirectory(_tempDir);
@@ -59,14 +58,13 @@ public sealed class FileShareService
         var nameBytes = Encoding.UTF8.GetBytes(fileName);
         var hashBytes = Encoding.UTF8.GetBytes(fileHash);
         var header = new byte[1 + 2 + 8 + 2 + nameBytes.Length + hashBytes.Length];
-        header[0] = 0x05;
+        header[0] = Constants.MsgFileAnnounce;
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(1), 0x0001);
         BinaryPrimitives.WriteInt64BigEndian(header.AsSpan(3), fileInfo.Length);
         BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(11), (ushort)nameBytes.Length);
         nameBytes.CopyTo(header, 13);
         hashBytes.CopyTo(header, 13 + nameBytes.Length);
 
-        // Send directly via UDP (not through VPN tunnel)
         await _node.BroadcastMessageAsync(header, ct);
         _logger.LogInformation("Shared file announcement: {Name} ({Size} bytes)", fileName, fileInfo.Length);
     }
@@ -90,27 +88,34 @@ public sealed class FileShareService
 
         OnTransferStarted?.Invoke(transfer);
 
+        var readBuf = ArrayPool<byte>.Shared.Rent(Constants.FileChunkSize);
         try
         {
-            using var fs = File.OpenRead(filePath);
-            var buffer = new byte[ChunkSize];
+            using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                bufferSize: Constants.FileChunkSize * 2, useAsync: true);
             int chunkIndex = 0;
             long bytesSent = 0;
 
             while (bytesSent < fs.Length && !ct.IsCancellationRequested)
             {
-                var read = await fs.ReadAsync(buffer, ct);
+                var read = await fs.ReadAsync(readBuf.AsMemory(0, Constants.FileChunkSize), ct);
                 if (read == 0) break;
 
-                var packet = new byte[5 + read];
-                packet[0] = 0x06;
-                BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(1), chunkIndex);
-                buffer.AsSpan(0, read).CopyTo(packet.AsSpan(5));
+                var packet = ArrayPool<byte>.Shared.Rent(5 + read);
+                try
+                {
+                    packet[0] = Constants.MsgFileChunk;
+                    BinaryPrimitives.WriteInt32BigEndian(packet.AsSpan(1), chunkIndex);
+                    readBuf.AsSpan(0, read).CopyTo(packet.AsSpan(5));
 
-                // Send directly via UDP
-                var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
-                if (targetConn != null)
-                    await _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet, ct);
+                    var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
+                    if (targetConn != null)
+                        await _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet[..(5 + read)], ct);
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(packet);
+                }
 
                 bytesSent += read;
                 chunkIndex++;
@@ -123,7 +128,7 @@ public sealed class FileShareService
             }
 
             var donePacket = new byte[5];
-            donePacket[0] = 0x07;
+            donePacket[0] = Constants.MsgFileDone;
             BinaryPrimitives.WriteInt32BigEndian(donePacket.AsSpan(1), chunkIndex);
             var doneTarget = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
             if (doneTarget != null)
@@ -142,6 +147,7 @@ public sealed class FileShareService
         }
         finally
         {
+            ArrayPool<byte>.Shared.Return(readBuf);
             lock (_lock)
             {
                 _activeTransfers.Remove(transfer.Id);
@@ -155,9 +161,9 @@ public sealed class FileShareService
 
         switch (data[0])
         {
-            case 0x05: HandleAnnouncement(data, senderIp); break;
-            case 0x06: HandleChunk(data, senderIp); break;
-            case 0x07: HandleDone(data, senderIp); break;
+            case Constants.MsgFileAnnounce: HandleAnnouncement(data, senderIp); break;
+            case Constants.MsgFileChunk: HandleChunk(data, senderIp); break;
+            case Constants.MsgFileDone: HandleDone(data, senderIp); break;
         }
     }
 
@@ -191,11 +197,10 @@ public sealed class FileShareService
         if (data.Length < 5) return;
 
         var chunkIndex = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
-        var chunkData = data[5..];
+        var chunkData = data.AsSpan(5);
 
         lock (_lock)
         {
-            // Find the transfer by sender
             var transfer = _incomingTransfers.Values
                 .FirstOrDefault(t => t.SenderIp == senderIp);
 
@@ -203,7 +208,8 @@ public sealed class FileShareService
             {
                 try
                 {
-                    using var fs = new FileStream(transfer.TempPath, FileMode.Append, FileAccess.Write);
+                    using var fs = new FileStream(transfer.TempPath, FileMode.Append, FileAccess.Write,
+                        FileShare.None, Constants.FileChunkSize, useAsync: false);
                     fs.Write(chunkData);
                     transfer.ReceivedChunks++;
                     transfer.BytesReceived += chunkData.Length;
@@ -233,7 +239,6 @@ public sealed class FileShareService
             {
                 destPath = Path.Combine(_sharedDir, transfer.FileName);
 
-                // Ensure unique filename
                 if (File.Exists(destPath))
                 {
                     var nameOnly = Path.GetFileNameWithoutExtension(transfer.FileName);

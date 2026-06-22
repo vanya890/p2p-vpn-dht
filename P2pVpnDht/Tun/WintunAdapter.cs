@@ -1,6 +1,7 @@
 using System.Net;
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
+using P2pVpnDht.Core;
 using TunnelForge.WinTun;
 using TunnelForge.WinTun.Structs;
 
@@ -26,8 +27,6 @@ public sealed class WintunAdapter : IDisposable
     private Task? _receiveLoop;
 
     public Func<byte[], ValueTask>? OnPacketReceived { get; set; }
-
-    public const int DefaultMtu = 1420;
 
     public WintunAdapter(string adapterName, string ipAddress, string subnetMask, int mtu, ILogger logger)
     {
@@ -74,7 +73,7 @@ public sealed class WintunAdapter : IDisposable
 
         ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
 
-        uint sessionCapacity = 262144; // 256KB minimum ring buffer
+        uint sessionCapacity = Constants.WintunSessionCapacity;
         _sessionHandle = WinTunNative.WintunStartSession(_adapterHandle, sessionCapacity);
         if (_sessionHandle == IntPtr.Zero)
         {
@@ -170,7 +169,7 @@ public sealed class WintunAdapter : IDisposable
                 {
                     await Task.Run(() =>
                     {
-                        var waitResult = WaitForSingleObject(_readWaitEvent, 100);
+                        var waitResult = WaitForSingleObject(_readWaitEvent, Constants.WintunWaitEventTimeoutMs);
                         return waitResult;
                     }, ct);
                 }
@@ -197,7 +196,7 @@ public sealed class WintunAdapter : IDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error in TUN receive loop");
-                await Task.Delay(10, ct);
+                await Task.Delay(Constants.WintunErrorRetryDelayMs, ct);
             }
         }
     }
@@ -230,7 +229,7 @@ public sealed class WintunAdapter : IDisposable
                 RedirectStandardError = true
             };
             using var proc = System.Diagnostics.Process.Start(psi);
-            proc?.WaitForExit(5000);
+            proc?.WaitForExit(Constants.NetshProcessWaitMs);
 
             var psi2 = new System.Diagnostics.ProcessStartInfo
             {
@@ -242,7 +241,7 @@ public sealed class WintunAdapter : IDisposable
                 RedirectStandardError = true
             };
             using var proc2 = System.Diagnostics.Process.Start(psi2);
-            proc2?.WaitForExit(5000);
+            proc2?.WaitForExit(Constants.NetshProcessWaitMs);
 
             _logger.LogInformation("Adapter IP configured: {Ip}", ip);
         }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Security.Cryptography;
 
 namespace P2pVpnDht.Crypto;
@@ -24,20 +25,28 @@ public sealed class CipherSession
         lock (_sendLock)
         {
             var seq = _sendSeq++;
-            var nonce = new byte[12];
+            var result = new byte[8 + 12 + 16 + plaintext.Length];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(result, seq);
+
+            Span<byte> nonce = stackalloc byte[12];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(nonce, seq);
 
-            var ciphertext = new byte[plaintext.Length];
-            var tag = new byte[16];
+            var ciphertextBuf = ArrayPool<byte>.Shared.Rent(plaintext.Length);
+            try
+            {
+                Span<byte> tag = stackalloc byte[16];
+                using var aes = new AesGcm(_sendKey, 16);
+                aes.Encrypt(nonce, plaintext, ciphertextBuf.AsSpan(0, plaintext.Length), tag);
 
-            using var aes = new AesGcm(_sendKey, 16);
-            aes.Encrypt(nonce, plaintext, ciphertext, tag);
+                nonce.CopyTo(result.AsSpan(8));
+                tag.CopyTo(result.AsSpan(20));
+                ciphertextBuf.AsSpan(0, plaintext.Length).CopyTo(result.AsSpan(36));
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(ciphertextBuf);
+            }
 
-            var result = new byte[8 + 12 + 16 + ciphertext.Length];
-            System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(result, seq);
-            nonce.CopyTo(result.AsMemory(8));
-            tag.CopyTo(result.AsMemory(20));
-            ciphertext.CopyTo(result.AsMemory(36));
             return result;
         }
     }
@@ -59,10 +68,19 @@ public sealed class CipherSession
 
             _recvSeq = seq + 1;
 
-            var plaintext = new byte[ciphertext.Length];
-            using var aes = new AesGcm(_recvKey, 16);
-            aes.Decrypt(nonce, ciphertext, tag, plaintext);
-            return plaintext;
+            var plaintextBuf = ArrayPool<byte>.Shared.Rent(ciphertext.Length);
+            try
+            {
+                using var aes = new AesGcm(_recvKey, 16);
+                aes.Decrypt(nonce, ciphertext, tag, plaintextBuf.AsSpan(0, ciphertext.Length));
+                var plaintext = new byte[ciphertext.Length];
+                plaintextBuf.AsSpan(0, ciphertext.Length).CopyTo(plaintext);
+                return plaintext;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(plaintextBuf);
+            }
         }
     }
 

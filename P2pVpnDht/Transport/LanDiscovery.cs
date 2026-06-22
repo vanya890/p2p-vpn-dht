@@ -3,6 +3,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Transport;
 
@@ -18,9 +19,6 @@ public sealed class LanDiscovery : IDisposable
     private bool _disposed;
     private CancellationTokenSource? _cts;
 
-    private const int BroadcastPort = 12480;
-    private static readonly TimeSpan BroadcastInterval = TimeSpan.FromSeconds(3);
-
     public event Action<IPEndPoint, string, string>? OnPeerFound;
 
     public LanDiscovery(int listenPort, ILogger logger)
@@ -30,7 +28,7 @@ public sealed class LanDiscovery : IDisposable
         _udp = new UdpClient();
         _udp.EnableBroadcast = true;
         _udp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-        _udp.Client.Bind(new IPEndPoint(IPAddress.Any, BroadcastPort));
+        _udp.Client.Bind(new IPEndPoint(IPAddress.Any, Constants.DefaultLanBroadcastPort));
     }
 
     public void Start(CancellationToken ct)
@@ -38,26 +36,26 @@ public sealed class LanDiscovery : IDisposable
         _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         _ = Task.Run(() => ReceiveLoopAsync(_cts.Token), _cts.Token);
         _ = Task.Run(() => BroadcastLoopAsync(_cts.Token), _cts.Token);
-        _logger.LogInformation("LAN discovery started on port {Port}", BroadcastPort);
+        _logger.LogInformation("LAN discovery started on port {Port}", Constants.DefaultLanBroadcastPort);
     }
 
     private async Task BroadcastLoopAsync(CancellationToken ct)
     {
-        var identity = $"P2PVPN:{_listenPort}";
+        var identity = $"{Constants.LanDiscoveryPrefix}:{_listenPort}";
 
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 var data = Encoding.UTF8.GetBytes(identity);
-                await _udp.SendAsync(data, data.Length, "255.255.255.255", BroadcastPort);
-                await Task.Delay(BroadcastInterval, ct);
+                await _udp.SendAsync(data, data.Length, "255.255.255.255", Constants.DefaultLanBroadcastPort);
+                await Task.Delay(Constants.LanBroadcastIntervalMs, ct);
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "LAN broadcast error");
-                try { await Task.Delay(5000, ct); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, ct); } catch { break; }
             }
         }
     }
@@ -71,7 +69,7 @@ public sealed class LanDiscovery : IDisposable
                 var result = await _udp.ReceiveAsync(ct);
                 var msg = Encoding.UTF8.GetString(result.Buffer);
 
-                if (msg.StartsWith("P2PVPN:") && int.TryParse(msg[7..], out int port))
+                if (msg.StartsWith($"{Constants.LanDiscoveryPrefix}:") && int.TryParse(msg[(Constants.LanDiscoveryPrefix.Length + 1)..], out int port))
                 {
                     if (port != _listenPort)
                     {

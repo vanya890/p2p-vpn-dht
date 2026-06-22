@@ -64,7 +64,7 @@ public sealed class ChatService
             lock (_lock)
             {
                 _history.Add(msg);
-                if (_history.Count > 1000)
+                if (_history.Count > Constants.MaxChatHistory)
                     _history.RemoveAt(0);
             }
 
@@ -84,8 +84,8 @@ public sealed class ChatService
     public static bool IsChatMessage(byte[] packet)
     {
         return packet.Length > 5 &&
-               packet[0] == 0x04 &&
-               BinaryPrimitives.ReadUInt16BigEndian(packet[1..]) == 0x0001;
+               packet[0] == Constants.MsgChat &&
+               BinaryPrimitives.ReadUInt16BigEndian(packet[1..]) == Constants.ChatVersion;
     }
 
     private static byte[] SerializeMessage(ChatMessage msg)
@@ -94,8 +94,8 @@ public sealed class ChatService
         var senderBytes = Encoding.UTF8.GetBytes(msg.SenderIp);
         var packet = new byte[1 + 2 + senderBytes.Length + 2 + textBytes.Length + 8];
 
-        packet[0] = 0x04; // Chat type
-        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(1), 0x0001); // Version
+        packet[0] = Constants.MsgChat;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(1), Constants.ChatVersion);
 
         var offset = 3;
         BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(offset), (ushort)senderBytes.Length);

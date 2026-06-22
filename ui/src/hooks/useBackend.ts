@@ -182,6 +182,11 @@ export function useBackend() {
     addLog('info', 'Config saved', 'SYSTEM');
   }, [sendAction, addLog]);
 
+  const removeNetwork = useCallback((name: string) => {
+    sendAction('remove_network', { name });
+    addLog('warn', `Removed network: ${name}`, 'SYSTEM');
+  }, [sendAction, addLog]);
+
   useEffect(() => {
     connect();
     const refreshInterval = setInterval(refreshAll, 5000);
@@ -210,6 +215,7 @@ export function useBackend() {
     shareFile,
     disconnectPeer,
     saveConfig,
+    removeNetwork,
     refreshAll,
     refreshPeers
   };

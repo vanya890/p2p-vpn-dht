@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Tun;
 
@@ -21,7 +22,7 @@ public sealed class IpPool
     }
 
     public string SubnetCidr => $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.0/24";
-    public string SubnetMask => "255.255.255.0";
+    public string SubnetMask => Constants.SubnetMask;
 
     /// <summary>
     /// Assigns a virtual IP to a node based on its NodeId hex string.
@@ -117,6 +118,6 @@ public sealed class IpPool
     {
         var hash = System.Security.Cryptography.SHA256.HashData(
             System.Text.Encoding.UTF8.GetBytes(networkName));
-        return new byte[] { 10, hash[0], hash[1] };
+        return new byte[] { Constants.PrivateIpPrefix, hash[0], hash[1] };
     }
 }

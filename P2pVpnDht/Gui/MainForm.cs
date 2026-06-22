@@ -1,5 +1,5 @@
-using System.Diagnostics;
 using Microsoft.Web.WebView2.WinForms;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Gui;
 
@@ -24,31 +24,6 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         Icon = CreateAppIcon();
         BackColor = Color.FromArgb(19, 24, 38);
-
-        var menuStrip = new MenuStrip();
-        menuStrip.BackColor = Color.FromArgb(30, 35, 50);
-        menuStrip.ForeColor = Color.White;
-        menuStrip.Renderer = new DarkMenuRenderer();
-
-        var fileMenu = new ToolStripMenuItem("File");
-        fileMenu.DropDownItems.Add("Open Web UI", null, (_, _) => Process.Start(new ProcessStartInfo(_uiUrl) { UseShellExecute = true }));
-        fileMenu.DropDownItems.Add(new ToolStripSeparator());
-        fileMenu.DropDownItems.Add("Exit", null, (_, _) => { Application.Exit(); });
-        menuStrip.Items.Add(fileMenu);
-
-        var helpMenu = new ToolStripMenuItem("Help");
-        helpMenu.DropDownItems.Add("About", null, (_, _) =>
-        {
-            MessageBox.Show(
-                "P2P VPN — DHT Network\nDecentralized peer-to-peer VPN\n\nNo central servers required.\nBuilt with DHT, ECDH, AES-256-GCM, Wintun.",
-                "About P2P VPN",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Information);
-        });
-        menuStrip.Items.Add(helpMenu);
-
-        MainMenuStrip = menuStrip;
-        Controls.Add(menuStrip);
 
         _webView = new WebView2
         {
@@ -123,7 +98,7 @@ public sealed class MainForm : Form
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
-            var json = await client.GetStringAsync("http://127.0.0.1:8765/api/status");
+            var json = await client.GetStringAsync($"http://127.0.0.1:{Constants.DefaultUiBridgePort}/api/status");
             var doc = System.Text.Json.JsonDocument.Parse(json);
             var root = doc.RootElement;
             var ip = root.TryGetProperty("virtualIp", out var ipProp) ? ipProp.GetString() : "?";
@@ -159,22 +134,5 @@ public sealed class MainForm : Form
         g.FillEllipse(new SolidBrush(Color.FromArgb(59, 130, 246)), 2, 2, 28, 28);
         g.DrawString("P", new Font("Arial", 16, FontStyle.Bold), Brushes.White, 7, 3);
         return Icon.FromHandle(bmp.GetHicon());
-    }
-}
-
-internal class DarkMenuRenderer : ToolStripProfessionalRenderer
-{
-    protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-    {
-        var rect = new Rectangle(Point.Empty, e.Item.Size);
-        var color = e.Item.Selected ? Color.FromArgb(50, 60, 80) : Color.FromArgb(30, 35, 50);
-        using var brush = new SolidBrush(color);
-        e.Graphics.FillRectangle(brush, rect);
-    }
-
-    protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
-    {
-        using var brush = new SolidBrush(Color.FromArgb(30, 35, 50));
-        e.Graphics.FillRectangle(brush, e.AffectedBounds);
     }
 }

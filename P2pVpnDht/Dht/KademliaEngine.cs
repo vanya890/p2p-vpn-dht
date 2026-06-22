@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
@@ -18,6 +20,8 @@ public sealed class KademliaEngine
     private readonly RoutingTable _table;
     private readonly Dictionary<Guid, TaskCompletionSource<byte[]>> _pendingRequests = new();
     private readonly object _pendingLock = new();
+    private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _peerRateLimit = new();
+    private const int MaxMessagesPerPeerPerSecond = 20;
 
     private const byte MsgPing = 0x01;
     private const byte MsgPong = 0x02;
@@ -30,7 +34,7 @@ public sealed class KademliaEngine
         _transport = transport;
         _config = config;
         _logger = logger;
-        _table = new RoutingTable(nodeId, 20);
+        _table = new RoutingTable(nodeId, Constants.DhtKBucketSize);
     }
 
     public int PeerCount => _table.TotalCount;
@@ -48,9 +52,30 @@ public sealed class KademliaEngine
         }
     }
 
+    private bool IsPeerRateLimited(IPEndPoint remote)
+    {
+        var key = remote.ToString();
+        var now = Environment.TickCount64;
+        var entry = _peerRateLimit.AddOrUpdate(key,
+            _ => (1, now),
+            (_, existing) =>
+            {
+                if (now - existing.WindowStartMs > 1000)
+                    return (1, now);
+                return (existing.Count + 1, existing.WindowStartMs);
+            });
+        return entry.Count > MaxMessagesPerPeerPerSecond;
+    }
+
     public async Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
     {
         if (payload.Length < 49) return;
+
+        if (IsPeerRateLimited(remote))
+        {
+            _logger.LogDebug("Rate limited peer {Peer}", remote);
+            return;
+        }
 
         var msgType = payload[0];
         var txid = payload[1..17];
@@ -78,7 +103,7 @@ public sealed class KademliaEngine
 
     public async Task FindNodeAsync(byte[] targetNodeId, CancellationToken ct)
     {
-        var closest = _table.FindNearest(targetNodeId, 20);
+        var closest = _table.FindNearest(targetNodeId, Constants.DhtKBucketSize);
         foreach (var node in closest)
         {
             await SendFindNodeAsync(node.Endpoint, targetNodeId, ct);
@@ -87,14 +112,19 @@ public sealed class KademliaEngine
 
     public NodeRecord? FindNodeRecord(byte[] nodeId)
     {
-        return _table.FindNearest(nodeId, 1)
-            .FirstOrDefault(n => n.NodeId.AsSpan().SequenceEqual(nodeId));
+        var nearest = _table.FindNearest(nodeId, 1);
+        foreach (var n in nearest)
+        {
+            if (n.NodeId.AsSpan().SequenceEqual(nodeId))
+                return n;
+        }
+        return null;
     }
 
     public async Task RefreshAsync(CancellationToken ct)
     {
         var all = _table.GetAll();
-        foreach (var peer in all.Take(50))
+        foreach (var peer in all.Take(Constants.DhtRefreshPeerLimit))
         {
             if (!peer.IsAlive)
             {
@@ -103,6 +133,7 @@ public sealed class KademliaEngine
                     _table.MarkFailed(peer.NodeId);
             }
         }
+        _table.PurgeStaleEntries();
         _logger.LogDebug("DHT refresh: {Count} peers in table", _table.TotalCount);
     }
 
@@ -128,7 +159,7 @@ public sealed class KademliaEngine
 
     private async Task HandleFindNodeAsync(IPEndPoint remote, ReadOnlyMemory<byte> txid, ReadOnlyMemory<byte> targetNodeId)
     {
-        var nearest = _table.FindNearest(targetNodeId.ToArray(), 20);
+        var nearest = _table.FindNearest(targetNodeId.ToArray(), Constants.DhtKBucketSize);
         var payload = SerializeNodeList(nearest);
         var response = BuildMessage(MsgNodes, txid, _nodeId, payload);
         await _transport.SendAsync(remote, response);

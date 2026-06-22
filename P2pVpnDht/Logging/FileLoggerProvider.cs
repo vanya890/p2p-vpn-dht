@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Logging;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Logging;
 
@@ -17,7 +18,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
     {
         _logDir = logDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "P2pVpnDht", "logs");
+            Constants.AppDataFolder, "logs");
 
         Directory.CreateDirectory(_logDir);
         CleanupOldLogs();
@@ -41,7 +42,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
     {
         try
         {
-            var cutoff = DateTime.UtcNow.AddDays(-30);
+            var cutoff = DateTime.UtcNow.AddDays(-Constants.LogRetentionDays);
             foreach (var file in Directory.GetFiles(_logDir, "*.log"))
             {
                 if (File.GetLastWriteTimeUtc(file) < cutoff)
