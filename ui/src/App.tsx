@@ -209,6 +209,7 @@ export default function App() {
         onOpenSettings={() => setShowSettings(true)}
         username={username}
         avatarColor={avatarColor}
+        unreadCounts={backend.unreadCounts}
       />
 
       {/* Chat area */}

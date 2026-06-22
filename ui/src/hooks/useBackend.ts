@@ -54,6 +54,7 @@ export function useBackend() {
   const [friends, setFriends] = useState<Friend[]>([]);
   const [dhtDetail, setDhtDetail] = useState<DHTDetail | null>(null);
   const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
@@ -194,6 +195,8 @@ export function useBackend() {
             setDhtDetail(data.dhtDetail);
           } else if (data.inviteCode !== undefined) {
             setInviteCode(data.inviteCode);
+          } else if (data.unread !== undefined && typeof data.unread === 'object') {
+            setUnreadCounts(data.unread);
           } else if (Array.isArray(data) && data.length > 0 && data[0].endpoint !== undefined) {
             if (data[0].connectedAt !== undefined) {
               setPeers(data);
@@ -348,6 +351,12 @@ export function useBackend() {
     sendAction('typing', { channel });
   }, [sendAction]);
 
+  const markRead = useCallback((channelId?: string, dmWith?: string) => {
+    sendAction('mark_read', { channelId, dmWith });
+    if (channelId) setUnreadCounts(prev => { const n = { ...prev }; delete n[channelId]; return n; });
+    if (dmWith) setUnreadCounts(prev => { const n = { ...prev }; delete n[`dm_${dmWith}`]; return n; });
+  }, [sendAction]);
+
   useEffect(() => {
     connect();
     const refreshInterval = setInterval(refreshAll, 5000);
@@ -372,6 +381,7 @@ export function useBackend() {
     friends,
     dhtDetail,
     typingUsers,
+    unreadCounts,
     settings,
     inviteCode,
     addLog,
@@ -403,6 +413,7 @@ export function useBackend() {
     getFriends,
     generateInvite,
     sendTyping,
+    markRead,
   };
 }
 

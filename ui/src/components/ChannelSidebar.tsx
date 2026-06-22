@@ -15,11 +15,12 @@ interface ChannelSidebarProps {
   onOpenSettings: () => void;
   username: string;
   avatarColor: string;
+  unreadCounts: Record<string, number>;
 }
 
 export default function ChannelSidebar({
   networkName, channels, selectedChannel, onSelectChannel, onCreateChannel, onDeleteChannel,
-  dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor,
+  dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor, unreadCounts,
 }: ChannelSidebarProps) {
   const [channelsCollapsed, setChannelsCollapsed] = useState(false);
   const [dmCollapsed, setDmCollapsed] = useState(false);
@@ -119,6 +120,11 @@ export default function ChannelSidebar({
               >
                 <Hash size={16} className={`flex-shrink-0 ${selectedChannel === ch.name && !selectedDM ? 'text-gray-300' : 'text-gray-500'}`} />
                 <span className="text-[15px] truncate">{ch.name}</span>
+                {unreadCounts[ch.id] > 0 && selectedChannel !== ch.name && (
+                  <span className="ml-auto bg-[#ed4245] text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full min-w-[18px] text-center flex-shrink-0">
+                    {unreadCounts[ch.id] > 99 ? '99+' : unreadCounts[ch.id]}
+                  </span>
+                )}
                 {!ch.isDefault && (
                   <button
                     onClick={e => { e.stopPropagation(); setChannelMenu(channelMenu === ch.name ? null : ch.name); }}
