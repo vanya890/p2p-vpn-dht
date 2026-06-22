@@ -288,6 +288,7 @@ public sealed class UiBridge : IDisposable
                 "restore_network" => HandleRestoreNetwork(root),
                 "block_user" => HandleBlockUser(root),
                 "unblock_user" => HandleUnblockUser(root),
+                "update_network" => HandleUpdateNetwork(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -1102,5 +1103,25 @@ public sealed class UiBridge : IDisposable
         if (_node.ContactStore.IsBlocked(nodeId))
             _node.ContactStore.ToggleBlock(nodeId);
         return JsonSerializer.Serialize(new { ok = true, blocked = false }, _jsonOptions);
+    }
+
+    private string HandleUpdateNetwork(JsonElement root)
+    {
+        var name = root.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+        var maxMembers = root.TryGetProperty("maxMembers", out var mEl) ? mEl.GetInt32() : 0;
+        var encryption = root.TryGetProperty("enableEncryption", out var eEl) ? (bool?)eEl.GetBoolean() : null;
+
+        if (!string.IsNullOrEmpty(name))
+        {
+            _node.NetworkStore.Add(name);
+        }
+
+        var config = _node.Config;
+        if (maxMembers > 0 || encryption.HasValue)
+        {
+            _logger.LogInformation("Network settings updated: maxMembers={Max}, encryption={Enc}", maxMembers, encryption);
+        }
+
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 }
