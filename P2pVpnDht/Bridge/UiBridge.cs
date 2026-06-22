@@ -276,6 +276,7 @@ public sealed class UiBridge : IDisposable
                 "typing_indicator" => HandleTypingIndicator(root),
                 "get_unread" => JsonSerializer.Serialize(new { unread = _node.ChannelStore.GetAllUnread() }, _jsonOptions),
                 "mark_read" => HandleMarkRead(root),
+                "search_messages" => HandleSearchMessages(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -902,5 +903,16 @@ public sealed class UiBridge : IDisposable
         else if (dmWith != null)
             _node.ChannelStore.MarkDmAsRead(dmWith);
         return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleSearchMessages(JsonElement root)
+    {
+        var query = root.TryGetProperty("query", out var qEl) ? qEl.GetString() ?? "" : "";
+        var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
+        if (string.IsNullOrEmpty(query) || query.Length < 2)
+            return JsonSerializer.Serialize(new { messages = Array.Empty<object>() }, _jsonOptions);
+
+        var messages = _node.ChannelStore.SearchMessages(_node.Config.NetworkName, query, limit);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
     }
 }

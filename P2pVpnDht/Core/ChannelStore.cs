@@ -264,4 +264,27 @@ public sealed class ChannelStore
     {
         _unreadCounts.TryRemove($"dm_{otherIp}", out _);
     }
+
+    public List<ChannelMessage> SearchMessages(string networkName, string query, int limit = 50)
+    {
+        lock (_lock)
+        {
+            var results = new List<ChannelMessage>();
+            if (!_networkChannels.ContainsKey(networkName)) return results;
+
+            foreach (var ch in _networkChannels[networkName])
+            {
+                if (_channelMessages.TryGetValue(ch.Id, out var msgs))
+                {
+                    var matches = msgs.Where(m => !m.IsDeleted &&
+                        (m.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                         m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                         m.SenderIp.Contains(query, StringComparison.OrdinalIgnoreCase)));
+                    results.AddRange(matches);
+                }
+            }
+
+            return results.OrderByDescending(m => m.Timestamp).Take(limit).ToList();
+        }
+    }
 }
