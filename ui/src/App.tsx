@@ -6,6 +6,7 @@ import ChatArea from './components/ChatArea';
 import MembersPanel from './components/MembersPanel';
 import SettingsModal from './components/SettingsModal';
 import InviteModal from './components/InviteModal';
+import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
 import type { Channel, ChannelMessage, DMConversation } from './types';
 
 const DEFAULT_CHANNEL = 'general';
@@ -23,6 +24,11 @@ export default function App() {
   const [selectedDM, setSelectedDM] = useState<string | null>(null);
   const [dmPartnerName, setDmPartnerName] = useState('');
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
+  const [activityFeed, setActivityFeed] = useState<ActivityEntry[]>([]);
+
+  const addActivity = useCallback((type: ActivityEntry['type'], message: string, data?: Record<string, string>) => {
+    setActivityFeed(prev => [...prev, { id: Date.now().toString(), type, message, timestamp: new Date(), data }]);
+  }, []);
 
   const peers = backendPeersToFrontend(backend.peers);
   const networks = backend.connected ? backend.knownNetworks : [];
@@ -74,6 +80,19 @@ export default function App() {
       backend.getFriends();
     }
   }, [backend.connected, currentNetwork]);
+
+  // Populate activity feed from backend logs
+  useEffect(() => {
+    if (backend.logs.length > 0) {
+      const latest = backend.logs[0];
+      if (latest.source === 'VPN') {
+        const type: ActivityEntry['type'] = latest.level === 'info' ? 'peer_connected' : 'peer_disconnected';
+        addActivity(type, latest.message);
+      } else if (latest.source === 'DHT') {
+        addActivity('channel_created', latest.message);
+      }
+    }
+  }, [backend.logs.length]);
 
   const handleSelectNetwork = useCallback((name: string) => {
     setSelectedNetwork(name);
@@ -250,6 +269,9 @@ export default function App() {
         onRemoveFriend={backend.removeFriend}
         onRefreshDHT={backend.getDHTDetail}
       />
+
+      {/* Activity Feed - below MembersPanel */}
+      <ActivityFeed entries={activityFeed} />
 
       {/* Settings Modal */}
       {showSettings && (
