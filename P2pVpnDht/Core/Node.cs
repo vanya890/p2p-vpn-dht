@@ -32,6 +32,8 @@ public sealed class Node : IAsyncDisposable
     private readonly object _connLock = new();
     private readonly NetworkStore _networkStore = new();
     private readonly ChannelStore _channelStore = new();
+    private readonly ContactStore _contactStore = new();
+    private readonly RoleStore _roleStore = new();
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _rateLimiter = new();
     private const int MaxMessagesPerIpPerSecond = 100;
     private Features.ChatService? _chatService;
@@ -65,6 +67,8 @@ public sealed class Node : IAsyncDisposable
     public Features.FileShareService? FileShare => _fileService;
     public NetworkStore NetworkStore => _networkStore;
     public ChannelStore ChannelStore => _channelStore;
+    public ContactStore ContactStore => _contactStore;
+    public RoleStore RoleStore => _roleStore;
 
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long BytesReceived => Interlocked.Read(ref _bytesReceived);
@@ -92,6 +96,7 @@ public sealed class Node : IAsyncDisposable
         _pex = new PexManager(_nodeId, _transport, logger);
 
         VirtualIp = _ipPool.AssignIp(_nodeId);
+        _contactStore.SetMyProfile(NodeIdHex, "User");
     }
 
     public async Task StartAsync(CancellationToken ct = default)
@@ -401,6 +406,9 @@ public sealed class Node : IAsyncDisposable
             case Constants.MsgHandshakeInit: await HandleHandshakeInitAsync(remote, payload); break;
             case Constants.MsgHandshakeResponse: await HandleHandshakeResponseAsync(remote, payload); break;
             case Constants.MsgNatPing: HandleNatPing(remote, payload); break;
+            case Constants.MsgTyping: HandleTyping(remote, payload); break;
+            case Constants.MsgEdit: HandleEdit(remote, payload); break;
+            case Constants.MsgDelete: HandleDelete(remote, payload); break;
         }
     }
 
@@ -524,6 +532,47 @@ public sealed class Node : IAsyncDisposable
     }
 
     public IPEndPoint? ExternalEndpoint => _natTraversal?.ExternalEndpoint;
+
+    private void HandleTyping(IPEndPoint remote, byte[] payload)
+    {
+        try
+        {
+            var text = System.Text.Encoding.UTF8.GetString(payload);
+            var remoteKey = remote.ToString();
+            _contactStore.GetOrCreateContact("", remoteKey);
+            _chatService?.HandleTypingIndicator(remoteKey, text);
+        }
+        catch { }
+    }
+
+    private void HandleEdit(IPEndPoint remote, byte[] payload)
+    {
+        try
+        {
+            var json = System.Text.Encoding.UTF8.GetString(payload);
+            var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var channelId = root.GetProperty("channelId").GetString() ?? "";
+            var messageId = root.GetProperty("messageId").GetString() ?? "";
+            var newText = root.GetProperty("text").GetString() ?? "";
+            _channelStore.EditMessage(channelId, messageId, newText);
+        }
+        catch { }
+    }
+
+    private void HandleDelete(IPEndPoint remote, byte[] payload)
+    {
+        try
+        {
+            var json = System.Text.Encoding.UTF8.GetString(payload);
+            var doc = System.Text.Json.JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            var channelId = root.GetProperty("channelId").GetString() ?? "";
+            var messageId = root.GetProperty("messageId").GetString() ?? "";
+            _channelStore.DeleteMessage(channelId, messageId);
+        }
+        catch { }
+    }
 
     private void HandleNatPing(IPEndPoint remote, byte[] payload)
     {

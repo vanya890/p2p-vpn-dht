@@ -257,6 +257,24 @@ public sealed class UiBridge : IDisposable
                 "send_message" => HandleSendMessage(root),
                 "generate_invite" => HandleGenerateInvite(root),
                 "import_invite" => HandleImportInvite(root),
+                "delete_channel" => HandleDeleteChannel(root),
+                "get_settings" => JsonSerializer.Serialize(GetSettings(), _jsonOptions),
+                "update_settings" => HandleUpdateSettings(root),
+                "get_dht_detail" => JsonSerializer.Serialize(GetDhtDetail(), _jsonOptions),
+                "send_dm" => HandleSendDm(root),
+                "get_dm" => HandleGetDm(root),
+                "get_dm_conversations" => JsonSerializer.Serialize(GetDmConversations(), _jsonOptions),
+                "invite_channel" => HandleInviteChannel(root),
+                "ping_peer" => HandlePingPeer(root),
+                "send_file_to_peer" => HandleSendFileToPeer(root),
+                "get_roles" => HandleGetRoles(root),
+                "promote_admin" => HandlePromoteAdmin(root),
+                "demote_admin" => HandleDemoteAdmin(root),
+                "kick_member" => HandleKickMember(root),
+                "edit_message" => HandleEditMessage(root),
+                "delete_message" => HandleDeleteMessage(root),
+                "typing_indicator" => HandleTypingIndicator(root),
+                "get_unread" => HandleGetUnread(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -541,6 +559,158 @@ public sealed class UiBridge : IDisposable
         return JsonSerializer.Serialize(new { error = "Provide code or path" }, _jsonOptions);
     }
 
+    private string HandleDeleteChannel(JsonElement root)
+    {
+        var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(channelId)) return _staticJsonCache["name_required"];
+        var ok = _node.ChannelStore.DeleteChannel(network, channelId);
+        if (ok) _ = BroadcastEventAsync("channel_deleted", new { channelId, network });
+        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+    }
+
+    private object GetSettings() => new
+    {
+        displayName = _node.ContactStore.MyProfile.DisplayName,
+        avatarColor = _node.ContactStore.MyProfile.AvatarColor,
+        nodeId = _node.NodeIdHex,
+        virtualIp = _node.VirtualIp,
+        network = _node.Config.NetworkName,
+        udpPort = _node.Config.UdpPort,
+        mtu = _node.Config.Mtu,
+        enableChat = _node.Config.EnableChat,
+        enableFileSharing = _node.Config.EnableFileSharing,
+        enableNatTraversal = _node.Config.EnableNatTraversal,
+        enableEncryption = _node.Config.EnableEncryption,
+        dhtRefreshInterval = _node.Config.DhtRefreshIntervalSec,
+        pexInterval = _node.Config.PexIntervalSec,
+        maxPeers = _node.Config.MaxPeers,
+        debugLogging = _node.Config.DebugLogging
+    };
+
+    private string HandleUpdateSettings(JsonElement root)
+    {
+        if (root.TryGetProperty("displayName", out var dn))
+        {
+            var name = dn.GetString() ?? "User";
+            _node.ContactStore.SetMyProfile(_node.NodeIdHex, name);
+        }
+        if (root.TryGetProperty("avatarColor", out var ac))
+        {
+            var color = ac.GetString() ?? "#5865f2";
+            _node.ContactStore.SetMyProfile(_node.NodeIdHex, _node.ContactStore.MyProfile.DisplayName, color);
+        }
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private object GetDhtDetail() => new
+    {
+        peerCount = _node.Dht.PeerCount,
+        connections = _node.PeerCount,
+        activeConnections = _node.Connections.Values.Count(c => c.IsAlive),
+        bytesSent = _node.BytesSent,
+        bytesReceived = _node.BytesReceived,
+        packetsSent = _node.PacketsSent,
+        packetsReceived = _node.PacketsReceived,
+        uptime = (long)_node.Uptime.TotalSeconds,
+        virtualIp = _node.VirtualIp,
+        nodeId = _node.NodeIdHex,
+        network = _node.Config.NetworkName,
+        udpPort = _node.Config.UdpPort,
+        externalEndpoint = _node.ExternalEndpoint?.ToString(),
+        peers = _node.Dht.GetKnownPeers().Select(p => new
+        {
+            nodeId = Convert.ToHexString(p.NodeId)[..16],
+            endpoint = p.Endpoint.ToString(),
+            isAlive = p.IsAlive,
+            lastSeen = p.LastSeen
+        }).ToList()
+    };
+
+    private string HandleSendDm(JsonElement root)
+    {
+        var targetIp = root.TryGetProperty("targetIp", out var tEl) ? tEl.GetString() ?? "" : "";
+        var text = root.TryGetProperty("text", out var tEl2) ? tEl2.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(targetIp) || string.IsNullOrEmpty(text))
+            return JsonSerializer.Serialize(new { error = "targetIp and text required" }, _jsonOptions);
+
+        if (_node.ContactStore.IsBlocked(targetIp))
+            return JsonSerializer.Serialize(new { error = "User is blocked" }, _jsonOptions);
+
+        var dm = new DirectMessage
+        {
+            SenderIp = _node.VirtualIp,
+            SenderNodeId = _node.NodeIdHex,
+            SenderName = _node.ContactStore.MyProfile.DisplayName,
+            ReceiverIp = targetIp,
+            Text = text
+        };
+        _node.ChannelStore.AddDirectMessage(dm);
+
+        var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == targetIp);
+        if (targetConn != null)
+        {
+            var msgBytes = System.Text.Encoding.UTF8.GetBytes(text);
+            var packet = new byte[1 + 1 + msgBytes.Length];
+            packet[0] = 0x04;
+            packet[1] = 0x01;
+            msgBytes.CopyTo(packet, 2);
+            _ = _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet);
+        }
+
+        _ = BroadcastEventAsync("dm_received", new { dm.Id, dm.SenderIp, dm.SenderName, dm.ReceiverIp, dm.Text, dm.Timestamp });
+        return JsonSerializer.Serialize(new { ok = true, dm.Id }, _jsonOptions);
+    }
+
+    private string HandleGetDm(JsonElement root)
+    {
+        var otherIp = root.TryGetProperty("otherIp", out var oEl) ? oEl.GetString() ?? "" : "";
+        var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
+        if (string.IsNullOrEmpty(otherIp))
+            return JsonSerializer.Serialize(new { error = "otherIp required" }, _jsonOptions);
+
+        var messages = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.SenderIp, m.SenderNodeId, m.SenderName, m.ReceiverIp, m.Text, m.Timestamp }) }, _jsonOptions);
+    }
+
+    private object GetDmConversations()
+    {
+        var conversations = _node.ChannelStore.GetDmConversations(_node.VirtualIp);
+        return new { conversations = conversations.Select(ip => new { ip, name = _node.ContactStore.GetDisplayName("", ip) }) };
+    }
+
+    private string HandleInviteChannel(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
+        var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        var channel = _node.ChannelStore.GetChannel(network, channelId);
+        if (channel == null) return JsonSerializer.Serialize(new { error = "Channel not found" }, _jsonOptions);
+        var code = InviteFile.GenerateShareCode($"{network}/#{channel.Name}", _node.ExternalEndpoint?.ToString() ?? $"127.0.0.1:{_node.Config.UdpPort}");
+        return JsonSerializer.Serialize(new { ok = true, code, channel = channel.Name, network }, _jsonOptions);
+    }
+
+    private string HandlePingPeer(JsonElement root)
+    {
+        var ip = root.TryGetProperty("ip", out var ipEl) ? ipEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(ip)) return _staticJsonCache["ip_required"];
+        _ = _node.SendDataAsync(ip, new byte[Constants.PingPayloadSize]);
+        return JsonSerializer.Serialize(new { ok = true, ip }, _jsonOptions);
+    }
+
+    private string HandleSendFileToPeer(JsonElement root)
+    {
+        var ip = root.TryGetProperty("ip", out var ipEl) ? ipEl.GetString() ?? "" : "";
+        var path = root.TryGetProperty("path", out var pEl) ? pEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(ip) || string.IsNullOrEmpty(path))
+            return _staticJsonCache["ip_path_required"];
+        _ = Task.Run(async () =>
+        {
+            try { await _node.FileShare!.SendFileAsync(ip, path); }
+            catch (Exception ex) { _logger.LogError(ex, "Send file to peer error"); }
+        });
+        return JsonSerializer.Serialize(new { ok = true, ip, path }, _jsonOptions);
+    }
+
     private object GetStatus() => new
     {
         nodeId = _node.NodeIdHex,
@@ -644,5 +814,81 @@ public sealed class UiBridge : IDisposable
             }
             _clients.Clear();
         }
+    }
+
+    private string HandleGetRoles(JsonElement root)
+    {
+        var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        var roles = _node.RoleStore.GetNetworkRoles(network);
+        return JsonSerializer.Serialize(new { roles = roles.Select(r => new { r.Key, Role = r.Value.ToString() }) }, _jsonOptions);
+    }
+
+    private string HandlePromoteAdmin(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        var network = root.TryGetProperty("network", out var netEl) ? netEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+        if (!_node.RoleStore.CanPromoteMember(network, _node.NodeIdHex, nodeId))
+            return JsonSerializer.Serialize(new { error = "Insufficient permissions" }, _jsonOptions);
+        _node.RoleStore.SetRole(network, nodeId, NetworkRole.Admin);
+        _ = BroadcastEventAsync("role_changed", new { network, nodeId, role = "Admin" });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleDemoteAdmin(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        var network = root.TryGetProperty("network", out var netEl) ? netEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+        if (!_node.RoleStore.CanDemoteMember(network, _node.NodeIdHex, nodeId))
+            return JsonSerializer.Serialize(new { error = "Insufficient permissions" }, _jsonOptions);
+        _node.RoleStore.SetRole(network, nodeId, NetworkRole.Member);
+        _ = BroadcastEventAsync("role_changed", new { network, nodeId, role = "Member" });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleKickMember(JsonElement root)
+    {
+        var ip = root.TryGetProperty("ip", out var ipEl) ? ipEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(ip)) return _staticJsonCache["ip_required"];
+        _ = _node.DisconnectPeerAsync(ip);
+        _ = BroadcastEventAsync("member_kicked", new { ip });
+        return JsonSerializer.Serialize(new { ok = true, ip }, _jsonOptions);
+    }
+
+    private string HandleEditMessage(JsonElement root)
+    {
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(text))
+            return JsonSerializer.Serialize(new { error = "messageId, channelId, and text required" }, _jsonOptions);
+        _node.ChannelStore.EditMessage(channelId, messageId, text);
+        _ = BroadcastEventAsync("message_edited", new { messageId, channelId, text });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleDeleteMessage(JsonElement root)
+    {
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(channelId))
+            return JsonSerializer.Serialize(new { error = "messageId and channelId required" }, _jsonOptions);
+        _node.ChannelStore.DeleteMessage(channelId, messageId);
+        _ = BroadcastEventAsync("message_deleted", new { messageId, channelId });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleTypingIndicator(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        _node.Chat?.HandleTypingIndicator(_node.VirtualIp, channelId);
+        _ = BroadcastEventAsync("typing", new { ip = _node.VirtualIp, name = _node.ContactStore.MyProfile.DisplayName, channelId });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    private string HandleGetUnread(JsonElement root)
+    {
+        return JsonSerializer.Serialize(new { unread = new Dictionary<string, int>() }, _jsonOptions);
     }
 }

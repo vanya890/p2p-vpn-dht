@@ -6,18 +6,16 @@ using P2pVpnDht.Transport;
 
 namespace P2pVpnDht.Features;
 
-/// <summary>
-/// In-band chat: sends text messages between peers over the VPN tunnel.
-/// Message type 0x04 = chat text message.
-/// </summary>
 public sealed class ChatService
 {
     private readonly Node _node;
     private readonly ILogger _logger;
     private readonly List<ChatMessage> _history = new();
+    private readonly Dictionary<string, DateTime> _typingUsers = new();
     private readonly object _lock = new();
 
     public event Action<ChatMessage>? OnMessageReceived;
+    public event Action<string, string>? OnTypingReceived;
 
     public IReadOnlyList<ChatMessage> History { get { lock (_lock) return _history.ToList(); } }
 
@@ -27,9 +25,6 @@ public sealed class ChatService
         _logger = logger;
     }
 
-    /// <summary>
-    /// Sends a chat message to all connected peers.
-    /// </summary>
     public async Task SendAsync(string text, CancellationToken ct = default)
     {
         var msg = new ChatMessage
@@ -46,16 +41,10 @@ public sealed class ChatService
         }
 
         var payload = SerializeMessage(msg);
-
-        // Send directly via UDP (not through VPN tunnel)
         await _node.BroadcastMessageAsync(payload, ct);
-
         _logger.LogInformation("Chat sent: {Text}", text);
     }
 
-    /// <summary>
-    /// Handles incoming chat message data.
-    /// </summary>
     public void HandleMessage(byte[] data)
     {
         try
@@ -68,10 +57,6 @@ public sealed class ChatService
                     _history.RemoveAt(0);
             }
 
-            Console.ForegroundColor = ConsoleColor.Magenta;
-            Console.WriteLine($"  [Chat] {msg.SenderIp}: {msg.Text}");
-            Console.ResetColor();
-
             _logger.LogInformation("Chat received from {Ip}: {Text}", msg.SenderIp, msg.Text);
             OnMessageReceived?.Invoke(msg);
         }
@@ -81,18 +66,36 @@ public sealed class ChatService
         }
     }
 
+    public void HandleTypingIndicator(string senderKey, string text)
+    {
+        lock (_lock)
+        {
+            _typingUsers[senderKey] = DateTime.UtcNow;
+        }
+        OnTypingReceived?.Invoke(senderKey, text);
+    }
+
+    public List<string> GetTypingUsers()
+    {
+        lock (_lock)
+        {
+            var cutoff = DateTime.UtcNow.AddSeconds(-5);
+            var stale = _typingUsers.Where(kv => kv.Value < cutoff).Select(kv => kv.Key).ToList();
+            foreach (var key in stale) _typingUsers.Remove(key);
+            return _typingUsers.Keys.ToList();
+        }
+    }
+
     public static bool IsChatMessage(byte[] packet)
     {
-        return packet.Length > 5 &&
-               packet[0] == Constants.MsgChat &&
-               BinaryPrimitives.ReadUInt16BigEndian(packet[1..]) == Constants.ChatVersion;
+        return packet.Length > 0 && packet[0] == Constants.MsgChat;
     }
 
     private static byte[] SerializeMessage(ChatMessage msg)
     {
         var textBytes = Encoding.UTF8.GetBytes(msg.Text);
         var senderBytes = Encoding.UTF8.GetBytes(msg.SenderIp);
-        var packet = new byte[1 + 2 + senderBytes.Length + 2 + textBytes.Length + 8];
+        var packet = new byte[1 + 2 + 2 + senderBytes.Length + 2 + textBytes.Length];
 
         packet[0] = Constants.MsgChat;
         BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(1), Constants.ChatVersion);
@@ -112,7 +115,7 @@ public sealed class ChatService
 
     private static ChatMessage DeserializeMessage(byte[] data)
     {
-        var offset = 3; // skip type + version
+        var offset = 3;
         var senderLen = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset));
         offset += 2;
         var senderIp = Encoding.UTF8.GetString(data.AsSpan(offset, senderLen));

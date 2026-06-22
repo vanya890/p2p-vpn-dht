@@ -4,7 +4,9 @@ import ServerSidebar from './components/ServerSidebar';
 import ChannelSidebar from './components/ChannelSidebar';
 import ChatArea from './components/ChatArea';
 import MembersPanel from './components/MembersPanel';
-import type { Channel, ChannelMessage } from './types';
+import SettingsModal from './components/SettingsModal';
+import InviteModal from './components/InviteModal';
+import type { Channel, ChannelMessage, DMConversation } from './types';
 
 const DEFAULT_CHANNEL = 'general';
 
@@ -13,9 +15,14 @@ export default function App() {
   const [selectedNetwork, setSelectedNetwork] = useState('');
   const [selectedChannel, setSelectedChannel] = useState(DEFAULT_CHANNEL);
   const [localChannels, setLocalChannels] = useState<Channel[]>([
-    { id: 'general', name: 'general', network: '', createdAt: new Date() },
+    { id: 'general', name: 'general', network: '', createdAt: new Date(), isDefault: true },
   ]);
   const [localMessages, setLocalMessages] = useState<ChannelMessage[]>([]);
+  const [showSettings, setShowSettings] = useState(false);
+  const [showInvite, setShowInvite] = useState(false);
+  const [selectedDM, setSelectedDM] = useState<string | null>(null);
+  const [dmPartnerName, setDmPartnerName] = useState('');
+  const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
 
   const peers = backendPeersToFrontend(backend.peers);
   const networks = backend.connected ? backend.knownNetworks : [];
@@ -31,7 +38,13 @@ export default function App() {
   // Sync messages from backend
   useEffect(() => {
     if (backend.messages.length > 0) {
-      setLocalMessages(backend.messages);
+      setLocalMessages(prev => {
+        const newMsgs = backend.messages.filter(
+          m => !prev.find(p => p.id === m.id)
+        );
+        if (newMsgs.length === 0) return prev;
+        return [...prev, ...newMsgs];
+      });
     }
   }, [backend.messages]);
 
@@ -39,7 +52,7 @@ export default function App() {
   useEffect(() => {
     if (!localChannels.find(c => c.name === DEFAULT_CHANNEL)) {
       setLocalChannels(prev => [
-        { id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date() },
+        { id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date(), isDefault: true },
         ...prev,
       ]);
     }
@@ -56,12 +69,16 @@ export default function App() {
   useEffect(() => {
     if (backend.connected) {
       backend.getChannels();
+      backend.getDHTDetail();
+      backend.getDMConversations();
+      backend.getFriends();
     }
   }, [backend.connected, currentNetwork]);
 
   const handleSelectNetwork = useCallback((name: string) => {
     setSelectedNetwork(name);
     setSelectedChannel(DEFAULT_CHANNEL);
+    setSelectedDM(null);
     if (backend.connected) {
       backend.getChannels();
     }
@@ -69,6 +86,7 @@ export default function App() {
 
   const handleSelectChannel = useCallback((name: string) => {
     setSelectedChannel(name);
+    setSelectedDM(null);
     if (backend.connected) {
       backend.getMessages(name);
     }
@@ -78,31 +96,93 @@ export default function App() {
     if (backend.connected) {
       backend.createChannel(name);
     }
-    // Optimistically add locally
     const newCh: Channel = { id: name, name, network: currentNetwork, createdAt: new Date() };
     setLocalChannels(prev => {
       if (prev.find(c => c.name === name)) return prev;
       return [...prev, newCh];
     });
     setSelectedChannel(name);
+    setSelectedDM(null);
   }, [backend, currentNetwork]);
 
-  const handleSendMessage = useCallback((text: string) => {
-    const msg: ChannelMessage = {
-      id: String(Date.now()),
-      channel: selectedChannel,
-      sender: backend.status?.nodeId || 'local',
-      senderName: backend.status?.nodeId?.slice(0, 8) || 'User',
-      text,
-      timestamp: new Date(),
-    };
-    setLocalMessages(prev => [...prev, msg]);
+  const handleDeleteChannel = useCallback((name: string) => {
     if (backend.connected) {
-      backend.sendMessage(selectedChannel, text);
+      backend.deleteChannel(name);
+    }
+    setLocalChannels(prev => prev.filter(c => c.name !== name));
+    if (selectedChannel === name) {
+      setSelectedChannel(DEFAULT_CHANNEL);
     }
   }, [backend, selectedChannel]);
 
-  const currentMessages = localMessages.filter(m => m.channel === selectedChannel);
+  const handleSendMessage = useCallback((text: string) => {
+    if (selectedDM) {
+      const msg: ChannelMessage = {
+        id: String(Date.now()),
+        channel: `dm-${selectedDM}`,
+        sender: backend.status?.nodeId || 'local',
+        senderName: backend.settings?.username || 'User',
+        text,
+        timestamp: new Date(),
+        isDM: true,
+      };
+      setDmMessages(prev => ({
+        ...prev,
+        [selectedDM]: [...(prev[selectedDM] || []), msg],
+      }));
+      if (backend.connected) {
+        backend.sendDM(selectedDM, text);
+      }
+    } else {
+      const msg: ChannelMessage = {
+        id: String(Date.now()),
+        channel: selectedChannel,
+        sender: backend.status?.nodeId || 'local',
+        senderName: backend.settings?.username || backend.status?.nodeId?.slice(0, 8) || 'User',
+        text,
+        timestamp: new Date(),
+      };
+      setLocalMessages(prev => [...prev, msg]);
+      if (backend.connected) {
+        backend.sendMessage(selectedChannel, text);
+      }
+    }
+  }, [backend, selectedChannel, selectedDM]);
+
+  const handleSelectDM = useCallback((peerId: string, peerName: string) => {
+    setSelectedDM(peerId);
+    setDmPartnerName(peerName);
+    setSelectedChannel(DEFAULT_CHANNEL);
+    if (backend.connected) {
+      backend.getDM(peerId);
+    }
+  }, [backend]);
+
+  const handleFileShare = useCallback((file: File) => {
+    if (backend.connected) {
+      backend.shareFile(file.name);
+    }
+  }, [backend]);
+
+  const handleTyping = useCallback(() => {
+    if (backend.connected && !selectedDM) {
+      backend.sendTyping(selectedChannel);
+    }
+  }, [backend, selectedChannel, selectedDM]);
+
+  const handleInvite = useCallback(() => {
+    if (backend.connected) {
+      backend.generateInvite();
+    }
+    setShowInvite(true);
+  }, [backend]);
+
+  const currentMessages = selectedDM
+    ? dmMessages[selectedDM] || []
+    : localMessages.filter(m => m.channel === selectedChannel);
+
+  const username = backend.settings?.username || backend.status?.nodeId?.slice(0, 8) || 'User';
+  const avatarColor = backend.settings?.avatarColor || '#5865f2';
 
   return (
     <div className="h-screen flex overflow-hidden bg-[#313338]">
@@ -122,21 +202,79 @@ export default function App() {
         selectedChannel={selectedChannel}
         onSelectChannel={handleSelectChannel}
         onCreateChannel={handleCreateChannel}
+        onDeleteChannel={handleDeleteChannel}
+        dmConversations={backend.dmConversations}
+        onSelectDM={handleSelectDM}
+        selectedDM={selectedDM}
+        onOpenSettings={() => setShowSettings(true)}
+        username={username}
+        avatarColor={avatarColor}
       />
 
       {/* Chat area */}
       <ChatArea
-        channelName={selectedChannel}
+        channelName={selectedDM ? dmPartnerName : selectedChannel}
         memberCount={peers.length + 1}
         messages={currentMessages}
         onSendMessage={handleSendMessage}
+        onFileShare={handleFileShare}
+        onTyping={handleTyping}
+        onInvite={!selectedDM ? handleInvite : undefined}
+        isDM={!!selectedDM}
+        dmPartner={dmPartnerName}
       />
 
       {/* Members panel */}
       <MembersPanel
         peers={peers}
-        myName={backend.status?.nodeId?.slice(0, 8) || 'User'}
+        myName={username}
+        myNodeId={backend.status?.nodeId || ''}
+        myVirtualIp={backend.status?.virtualIp || ''}
+        dhtDetail={backend.dhtDetail}
+        friends={backend.friends}
+        onPing={backend.pingPeer}
+        onSendDm={(peerId) => {
+          const peer = peers.find(p => p.id === peerId);
+          if (peer) handleSelectDM(peerId, peer.name);
+        }}
+        onSendFile={(peerId) => {
+          if (backend.connected) {
+            const peer = peers.find(p => p.id === peerId);
+            if (peer) backend.sendFile(peer.virtualIp, '');
+          }
+        }}
+        onAddFriend={backend.addFriend}
+        onRemoveFriend={backend.removeFriend}
+        onRefreshDHT={backend.getDHTDetail}
       />
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <SettingsModal
+          settings={backend.settings}
+          networkInfo={backend.status ? {
+            nodeId: backend.status.nodeId,
+            virtualIp: backend.status.virtualIp,
+            network: backend.status.network,
+            peerCount: backend.status.peerCount,
+            dhtCount: backend.status.dhtCount,
+          } : null}
+          onSave={(partial) => {
+            if (backend.connected) {
+              backend.updateSettings(partial);
+            }
+          }}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {/* Invite Modal */}
+      {showInvite && (
+        <InviteModal
+          inviteCode={backend.inviteCode}
+          onClose={() => setShowInvite(false)}
+        />
+      )}
     </div>
   );
 }

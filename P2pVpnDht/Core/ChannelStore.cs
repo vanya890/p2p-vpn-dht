@@ -7,6 +7,7 @@ public sealed class Channel
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
     public string Name { get; init; } = "";
     public string Type { get; init; } = "text";
+    public bool IsDefault { get; init; }
     public DateTime CreatedAt { get; init; } = DateTime.UtcNow;
 }
 
@@ -15,7 +16,23 @@ public sealed class ChannelMessage
     public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
     public string ChannelId { get; init; } = "";
     public string SenderIp { get; init; } = "";
+    public string SenderNodeId { get; init; } = "";
     public string SenderName { get; init; } = "";
+    public string Text { get; init; } = "";
+    public string? FilePath { get; init; }
+    public DateTime Timestamp { get; init; } = DateTime.UtcNow;
+    public bool IsEdited { get; set; }
+    public bool IsDeleted { get; set; }
+    public DateTime? EditedAt { get; set; }
+}
+
+public sealed class DirectMessage
+{
+    public string Id { get; init; } = Guid.NewGuid().ToString("N")[..8];
+    public string SenderIp { get; init; } = "";
+    public string SenderNodeId { get; init; } = "";
+    public string SenderName { get; init; } = "";
+    public string ReceiverIp { get; init; } = "";
     public string Text { get; init; } = "";
     public DateTime Timestamp { get; init; } = DateTime.UtcNow;
 }
@@ -24,8 +41,10 @@ public sealed class ChannelStore
 {
     private readonly ConcurrentDictionary<string, List<Channel>> _networkChannels = new();
     private readonly ConcurrentDictionary<string, List<ChannelMessage>> _channelMessages = new();
+    private readonly ConcurrentDictionary<string, List<DirectMessage>> _directMessages = new();
     private readonly object _lock = new();
     private const int MaxMessagesPerChannel = 500;
+    private const int MaxDirectMessages = 200;
 
     public IReadOnlyList<Channel> GetChannels(string networkName)
     {
@@ -56,19 +75,21 @@ public sealed class ChannelStore
         }
     }
 
-    public void DeleteChannel(string networkName, string channelId)
+    public bool DeleteChannel(string networkName, string channelId)
     {
         lock (_lock)
         {
             if (_networkChannels.TryGetValue(networkName, out var channels))
             {
-                var ch = channels.FirstOrDefault(c => c.Id == channelId);
+                var ch = channels.FirstOrDefault(c => c.Id == channelId && !c.IsDefault);
                 if (ch != null)
                 {
                     channels.Remove(ch);
                     _channelMessages.TryRemove(ch.Id, out _);
+                    return true;
                 }
             }
+            return false;
         }
     }
 
@@ -96,12 +117,111 @@ public sealed class ChannelStore
         }
     }
 
+    public void AddDirectMessage(DirectMessage dm)
+    {
+        var key = GetDmKey(dm.SenderIp, dm.ReceiverIp);
+        lock (_lock)
+        {
+            if (!_directMessages.ContainsKey(key))
+                _directMessages[key] = new List<DirectMessage>();
+
+            var msgs = _directMessages[key];
+            msgs.Add(dm);
+            if (msgs.Count > MaxDirectMessages)
+                msgs.RemoveAt(0);
+        }
+    }
+
+    public IReadOnlyList<DirectMessage> GetDirectMessages(string ip1, string ip2, int limit = 50)
+    {
+        var key = GetDmKey(ip1, ip2);
+        lock (_lock)
+        {
+            if (!_directMessages.TryGetValue(key, out var msgs))
+                return Array.Empty<DirectMessage>();
+            return msgs.TakeLast(limit).ToList();
+        }
+    }
+
+    public bool EditMessage(string channelId, string messageId, string newText)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs))
+                return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            // Clone with new text since ChannelMessage is init-only on Text
+            var idx = msgs.IndexOf(msg);
+            msgs[idx] = new ChannelMessage
+            {
+                Id = msg.Id,
+                ChannelId = msg.ChannelId,
+                SenderIp = msg.SenderIp,
+                SenderNodeId = msg.SenderNodeId,
+                SenderName = msg.SenderName,
+                Text = newText,
+                FilePath = msg.FilePath,
+                Timestamp = msg.Timestamp,
+                IsEdited = true,
+                IsDeleted = msg.IsDeleted,
+                EditedAt = DateTime.UtcNow
+            };
+            return true;
+        }
+    }
+
+    public bool DeleteMessage(string channelId, string messageId)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs))
+                return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            var idx = msgs.IndexOf(msg);
+            msgs[idx] = new ChannelMessage
+            {
+                Id = msg.Id,
+                ChannelId = msg.ChannelId,
+                SenderIp = msg.SenderIp,
+                SenderNodeId = msg.SenderNodeId,
+                SenderName = msg.SenderName,
+                Text = "",
+                FilePath = msg.FilePath,
+                Timestamp = msg.Timestamp,
+                IsEdited = msg.IsEdited,
+                IsDeleted = true,
+                EditedAt = msg.EditedAt
+            };
+            return true;
+        }
+    }
+
+    public IReadOnlyList<string> GetDmConversations(string myIp)
+    {
+        lock (_lock)
+        {
+            return _directMessages.Keys
+                .Where(k => k.Contains(myIp))
+                .Select(k => k.Replace(myIp, "").Trim('|'))
+                .Where(ip => !string.IsNullOrEmpty(ip))
+                .Distinct()
+                .ToList();
+        }
+    }
+
+    private static string GetDmKey(string ip1, string ip2)
+    {
+        return string.Compare(ip1, ip2, StringComparison.Ordinal) < 0 ? $"{ip1}|{ip2}" : $"{ip2}|{ip1}";
+    }
+
     private void CreateDefaultChannels(string networkName)
     {
         _networkChannels[networkName] = new List<Channel>
         {
-            new() { Id = "general", Name = "general", Type = "text" },
-            new() { Id = "voice", Name = "voice-chat", Type = "voice" },
+            new() { Id = "general", Name = "general", Type = "text", IsDefault = true },
+            new() { Id = "system-logs", Name = "system-logs", Type = "text", IsDefault = true },
         };
         foreach (var ch in _networkChannels[networkName])
             _channelMessages[ch.Id] = new List<ChannelMessage>();

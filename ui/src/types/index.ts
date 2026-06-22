@@ -38,6 +38,17 @@ export interface DHTNode {
   lastSeen: Date;
 }
 
+export interface DHTDetail {
+  nodeId: string;
+  virtualIp: string;
+  network: string;
+  peerCount: number;
+  dhtCount: number;
+  uptime: number;
+  bytesSent: number;
+  bytesReceived: number;
+}
+
 export interface TunnelStats {
   bytesSent: number;
   bytesReceived: number;
@@ -48,6 +59,7 @@ export interface TunnelStats {
 
 export interface AppSettings {
   username: string;
+  avatarColor: string;
   autoConnect: boolean;
   startWithWindows: boolean;
   minimizeToTray: boolean;
@@ -74,6 +86,7 @@ export interface Channel {
   network: string;
   description?: string;
   createdAt: Date;
+  isDefault?: boolean;
 }
 
 export interface ChannelMessage {
@@ -83,4 +96,27 @@ export interface ChannelMessage {
   senderName: string;
   text: string;
   timestamp: Date;
+  isDM?: boolean;
+}
+
+export interface DMConversation {
+  peerId: string;
+  peerName: string;
+  virtualIp: string;
+  lastMessage: string;
+  lastTimestamp: Date;
+  unreadCount: number;
+}
+
+export interface Friend {
+  peerId: string;
+  peerName: string;
+  virtualIp: string;
+  addedAt: Date;
+}
+
+export interface DMSession {
+  partnerId: string;
+  partnerName: string;
+  messages: ChannelMessage[];
 }

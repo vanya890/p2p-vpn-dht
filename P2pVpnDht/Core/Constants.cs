@@ -29,6 +29,9 @@ public static class Constants
     public const byte MsgFileDone = 0x07;
     public const byte MsgHandshakeInit = 0x10;
     public const byte MsgHandshakeResponse = 0x11;
+    public const byte MsgTyping = 0x08;
+    public const byte MsgEdit = 0x09;
+    public const byte MsgDelete = 0x0A;
     public const byte MsgNatPing = 0x20;
     public const byte MsgNatPong = 0x21;
     public const int HolePunchMagic = 0x50554E43;

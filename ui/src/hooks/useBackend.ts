@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Peer, LogEntry, TunnelStats, DHTNode, Channel, ChannelMessage } from '../types';
+import { Peer, LogEntry, TunnelStats, DHTNode, Channel, ChannelMessage, DMConversation, Friend, DHTDetail, AppSettings } from '../types';
 
 const WS_URL = 'ws://127.0.0.1:8765';
 
@@ -47,6 +47,12 @@ export function useBackend() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
+  const [dmConversations, setDmConversations] = useState<DMConversation[]>([]);
+  const [friends, setFriends] = useState<Friend[]>([]);
+  const [dhtDetail, setDhtDetail] = useState<DHTDetail | null>(null);
+  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [settings, setSettings] = useState<AppSettings | null>(null);
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
@@ -84,6 +90,10 @@ export function useBackend() {
         sendAction('get_stats');
         sendAction('get_networks');
         sendAction('get_channels');
+        sendAction('get_settings');
+        sendAction('get_dm_conversations');
+        sendAction('get_friends');
+        sendAction('get_dht_detail');
       };
 
       ws.onmessage = (event) => {
@@ -100,6 +110,17 @@ export function useBackend() {
             setStats(data.data);
           } else if (data.event === 'chat_message') {
             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
+          } else if (data.event === 'dm_message') {
+            const msg: ChannelMessage = {
+              id: String(msgIdRef.current++),
+              channel: `dm-${data.data.sender}`,
+              sender: data.data.sender,
+              senderName: data.data.senderName || data.data.sender,
+              text: data.data.text,
+              timestamp: new Date(data.data.timestamp || Date.now()),
+              isDM: true,
+            };
+            setMessages(prev => [...prev, msg]);
           } else if (data.event === 'channel_message') {
             const msg: ChannelMessage = {
               id: String(msgIdRef.current++),
@@ -118,14 +139,35 @@ export function useBackend() {
               createdAt: new Date(data.data.timestamp || Date.now()),
             };
             setChannels(prev => [...prev, ch]);
+          } else if (data.event === 'channel_deleted') {
+            setChannels(prev => prev.filter(c => c.name !== data.data.name));
           } else if (data.event === 'file_announced') {
             addLog('info', `[File] ${data.data.sender} sharing: ${data.data.fileName}`, 'FILE');
+          } else if (data.event === 'typing') {
+            const userName = data.data.senderName || data.data.sender;
+            setTypingUsers(prev => {
+              if (prev.includes(userName)) return prev;
+              setTimeout(() => setTypingUsers(p => p.filter(u => u !== userName)), 3000);
+              return [...prev, userName];
+            });
+          } else if (data.event === 'friend_added') {
+            setFriends(prev => [...prev, {
+              peerId: data.data.peerId,
+              peerName: data.data.peerName,
+              virtualIp: data.data.virtualIp,
+              addedAt: new Date(),
+            }]);
+          } else if (data.event === 'friend_removed') {
+            setFriends(prev => prev.filter(f => f.peerId !== data.data.peerId));
+          } else if (data.settings !== undefined) {
+            setSettings(data.settings);
           } else if (data.channels !== undefined && Array.isArray(data.channels)) {
             setChannels(data.channels.map((c: Channel, i: number) => ({
               id: c.id || c.name || String(i),
               name: c.name,
               network: c.network || '',
               createdAt: c.createdAt ? new Date(c.createdAt) : new Date(),
+              isDefault: c.isDefault,
             })));
           } else if (data.messages !== undefined && Array.isArray(data.messages)) {
             setMessages(data.messages.map((m: ChannelMessage, i: number) => ({
@@ -135,11 +177,20 @@ export function useBackend() {
               senderName: m.senderName || m.sender,
               text: m.text,
               timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+              isDM: m.isDM,
             })));
           } else if (data.networks !== undefined && Array.isArray(data.networks)) {
             setKnownNetworks(data.networks);
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
             setStatus(data);
+          } else if (data.dmConversations !== undefined && Array.isArray(data.dmConversations)) {
+            setDmConversations(data.dmConversations);
+          } else if (data.friends !== undefined && Array.isArray(data.friends)) {
+            setFriends(data.friends);
+          } else if (data.dhtDetail !== undefined) {
+            setDhtDetail(data.dhtDetail);
+          } else if (data.inviteCode !== undefined) {
+            setInviteCode(data.inviteCode);
           } else if (Array.isArray(data) && data.length > 0 && data[0].endpoint !== undefined) {
             if (data[0].connectedAt !== undefined) {
               setPeers(data);
@@ -234,12 +285,64 @@ export function useBackend() {
     addLog('info', `Created channel: #${name}`, 'CHANNEL');
   }, [sendAction, addLog]);
 
+  const deleteChannel = useCallback((name: string) => {
+    sendAction('delete_channel', { name });
+    addLog('warn', `Deleted channel: #${name}`, 'CHANNEL');
+  }, [sendAction, addLog]);
+
   const getMessages = useCallback((channel: string) => {
     sendAction('get_messages', { channel });
   }, [sendAction]);
 
   const sendMessage = useCallback((channel: string, text: string) => {
     sendAction('send_message', { channel, text });
+  }, [sendAction]);
+
+  const sendDM = useCallback((peerId: string, text: string) => {
+    sendAction('send_dm', { peerId, text });
+  }, [sendAction]);
+
+  const getDM = useCallback((peerId: string) => {
+    sendAction('get_dm', { peerId });
+  }, [sendAction]);
+
+  const getDMConversations = useCallback(() => {
+    sendAction('get_dm_conversations');
+  }, [sendAction]);
+
+  const getSettings = useCallback(() => {
+    sendAction('get_settings');
+  }, [sendAction]);
+
+  const updateSettings = useCallback((partial: Partial<AppSettings>) => {
+    sendAction('update_settings', partial as Record<string, unknown>);
+    addLog('info', 'Settings updated', 'CONFIG');
+  }, [sendAction, addLog]);
+
+  const getDHTDetail = useCallback(() => {
+    sendAction('get_dht_detail');
+  }, [sendAction]);
+
+  const addFriend = useCallback((peerId: string) => {
+    sendAction('add_friend', { peerId });
+    addLog('info', `Added friend: ${peerId}`, 'SOCIAL');
+  }, [sendAction, addLog]);
+
+  const removeFriend = useCallback((peerId: string) => {
+    sendAction('remove_friend', { peerId });
+    addLog('info', `Removed friend: ${peerId}`, 'SOCIAL');
+  }, [sendAction, addLog]);
+
+  const getFriends = useCallback(() => {
+    sendAction('get_friends');
+  }, [sendAction]);
+
+  const generateInvite = useCallback(() => {
+    sendAction('generate_invite');
+  }, [sendAction]);
+
+  const sendTyping = useCallback((channel: string) => {
+    sendAction('typing', { channel });
   }, [sendAction]);
 
   useEffect(() => {
@@ -262,6 +365,12 @@ export function useBackend() {
     logs,
     channels,
     messages,
+    dmConversations,
+    friends,
+    dhtDetail,
+    typingUsers,
+    settings,
+    inviteCode,
     addLog,
     connectToPeer,
     pingPeer,
@@ -277,8 +386,20 @@ export function useBackend() {
     refreshPeers,
     getChannels,
     createChannel,
+    deleteChannel,
     getMessages,
     sendMessage,
+    sendDM,
+    getDM,
+    getDMConversations,
+    getSettings,
+    updateSettings,
+    getDHTDetail,
+    addFriend,
+    removeFriend,
+    getFriends,
+    generateInvite,
+    sendTyping,
   };
 }
 
