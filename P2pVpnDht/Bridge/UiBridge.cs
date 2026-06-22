@@ -284,6 +284,8 @@ public sealed class UiBridge : IDisposable
                 "get_pinned" => HandleGetPinned(root),
                 "get_transfers" => HandleGetTransfers(),
                 "get_network_health" => JsonSerializer.Serialize(GetNetworkHealth(), _jsonOptions),
+                "backup_network" => HandleBackupNetwork(),
+                "restore_network" => HandleRestoreNetwork(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -1013,4 +1015,72 @@ public sealed class UiBridge : IDisposable
         totalMessages = _node.ChannelStore.GetChannels(_node.Config.NetworkName)
             .Sum(ch => _node.ChannelStore.GetMessages(ch.Id, 9999).Count)
     };
+
+    private string HandleBackupNetwork()
+    {
+        var network = _node.Config.NetworkName;
+        var backup = new
+        {
+            version = 1,
+            exported = DateTime.UtcNow,
+            network,
+            channels = _node.ChannelStore.GetChannels(network).Select(ch => new { ch.Id, ch.Name, ch.Type }),
+            contacts = _node.ContactStore.GetContacts().Select(c => new { c.NodeId, c.DisplayName, c.AvatarColor, c.IsFriend }),
+            profile = new { _node.ContactStore.MyProfile.DisplayName, _node.ContactStore.MyProfile.AvatarColor, _node.ContactStore.MyProfile.StatusText },
+            settings = GetSettings()
+        };
+        var backupDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Constants.AppDataFolder, "backups");
+        Directory.CreateDirectory(backupDir);
+        var path = Path.Combine(backupDir, $"{network}_{DateTime.UtcNow:yyyyMMdd_HHmmss}.p2pvpn-backup");
+        var json = JsonSerializer.Serialize(backup, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(path, json);
+        return JsonSerializer.Serialize(new { ok = true, path }, _jsonOptions);
+    }
+
+    private string HandleRestoreNetwork(JsonElement root)
+    {
+        var path = root.TryGetProperty("path", out var pEl) ? pEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            return JsonSerializer.Serialize(new { error = "Backup file not found" }, _jsonOptions);
+
+        try
+        {
+            var json = File.ReadAllText(path);
+            var backup = JsonSerializer.Deserialize<JsonElement>(json);
+            var network = backup.GetProperty("network").GetString() ?? "";
+
+            if (backup.TryGetProperty("channels", out var channelsArr))
+            {
+                foreach (var ch in channelsArr.EnumerateArray())
+                {
+                    var chName = ch.GetProperty("name").GetString() ?? "";
+                    var chType = ch.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "text" : "text";
+                    if (!string.IsNullOrEmpty(chName))
+                        _node.ChannelStore.CreateChannel(network, chName, chType);
+                }
+            }
+
+            if (backup.TryGetProperty("contacts", out var contactsArr))
+            {
+                foreach (var c in contactsArr.EnumerateArray())
+                {
+                    var nodeId = c.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+                    var displayName = c.TryGetProperty("displayName", out var dEl) ? dEl.GetString() ?? "" : "";
+                    var avatarColor = c.TryGetProperty("avatarColor", out var aEl) ? aEl.GetString() : null;
+                    if (!string.IsNullOrEmpty(nodeId))
+                        _node.ContactStore.GetOrCreateContact(nodeId, "", displayName);
+                    if (avatarColor != null)
+                        _node.ContactStore.SetMyProfile(nodeId, displayName, avatarColor);
+                }
+            }
+
+            return JsonSerializer.Serialize(new { ok = true, network }, _jsonOptions);
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializer.Serialize(new { error = $"Restore failed: {ex.Message}" }, _jsonOptions);
+        }
+    }
 }
