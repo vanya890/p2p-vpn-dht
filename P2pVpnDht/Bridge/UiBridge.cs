@@ -277,6 +277,11 @@ public sealed class UiBridge : IDisposable
                 "get_unread" => JsonSerializer.Serialize(new { unread = _node.ChannelStore.GetAllUnread() }, _jsonOptions),
                 "mark_read" => HandleMarkRead(root),
                 "search_messages" => HandleSearchMessages(root),
+                "add_reaction" => HandleAddReaction(root),
+                "remove_reaction" => HandleRemoveReaction(root),
+                "pin_message" => HandlePinMessage(root),
+                "unpin_message" => HandleUnpinMessage(root),
+                "get_pinned" => HandleGetPinned(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -463,7 +468,7 @@ public sealed class UiBridge : IDisposable
         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
         var messages = _node.ChannelStore.GetMessages(channelId, limit);
         _node.ChannelStore.MarkAsRead(channelId);
-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, m.IsEdited, m.IsPinned, m.ReplyToId, Reactions = m.Reactions }) }, _jsonOptions);
     }
 
     private string HandleSendMessage(JsonElement root)
@@ -914,5 +919,56 @@ public sealed class UiBridge : IDisposable
 
         var messages = _node.ChannelStore.SearchMessages(_node.Config.NetworkName, query, limit);
         return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
+    }
+
+    private string HandleAddReaction(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        var emoji = root.TryGetProperty("emoji", out var eEl) ? eEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(emoji))
+            return JsonSerializer.Serialize(new { error = "channelId, messageId, and emoji required" }, _jsonOptions);
+        var ok = _node.ChannelStore.AddReaction(channelId, messageId, emoji, _node.VirtualIp);
+        if (ok) _ = BroadcastEventAsync("reaction_added", new { channelId, messageId, emoji, ip = _node.VirtualIp });
+        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+    }
+
+    private string HandleRemoveReaction(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        var emoji = root.TryGetProperty("emoji", out var eEl) ? eEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(emoji))
+            return JsonSerializer.Serialize(new { error = "channelId, messageId, and emoji required" }, _jsonOptions);
+        var ok = _node.ChannelStore.RemoveReaction(channelId, messageId, emoji, _node.VirtualIp);
+        if (ok) _ = BroadcastEventAsync("reaction_removed", new { channelId, messageId, emoji, ip = _node.VirtualIp });
+        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+    }
+
+    private string HandlePinMessage(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId))
+            return JsonSerializer.Serialize(new { error = "channelId and messageId required" }, _jsonOptions);
+        var ok = _node.ChannelStore.PinMessage(channelId, messageId);
+        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+    }
+
+    private string HandleUnpinMessage(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId))
+            return JsonSerializer.Serialize(new { error = "channelId and messageId required" }, _jsonOptions);
+        var ok = _node.ChannelStore.UnpinMessage(channelId, messageId);
+        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+    }
+
+    private string HandleGetPinned(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
+        var messages = _node.ChannelStore.GetPinnedMessages(channelId);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, Reactions = m.Reactions }) }, _jsonOptions);
     }
 }

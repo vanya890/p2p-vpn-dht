@@ -24,6 +24,16 @@ public sealed class ChannelMessage
     public bool IsEdited { get; set; }
     public bool IsDeleted { get; set; }
     public DateTime? EditedAt { get; set; }
+    public bool IsPinned { get; set; }
+    public string? ReplyToId { get; set; }
+    public Dictionary<string, List<string>> Reactions { get; set; } = new();
+}
+
+public sealed class MessageReaction
+{
+    public string Emoji { get; init; } = "";
+    public string ReactorIp { get; init; } = "";
+    public DateTime Timestamp { get; init; } = DateTime.UtcNow;
 }
 
 public sealed class DirectMessage
@@ -68,7 +78,6 @@ public sealed class ChannelStore
         {
             if (!_networkChannels.ContainsKey(networkName))
                 CreateDefaultChannels(networkName);
-
             var channel = new Channel { Name = name, Type = type };
             _networkChannels[networkName].Add(channel);
             _channelMessages[channel.Id] = new List<ChannelMessage>();
@@ -100,7 +109,6 @@ public sealed class ChannelStore
         {
             if (!_channelMessages.ContainsKey(channelId))
                 _channelMessages[channelId] = new List<ChannelMessage>();
-
             var msgs = _channelMessages[channelId];
             msgs.Add(message);
             if (msgs.Count > MaxMessagesPerChannel)
@@ -115,7 +123,105 @@ public sealed class ChannelStore
         {
             if (!_channelMessages.TryGetValue(channelId, out var msgs))
                 return Array.Empty<ChannelMessage>();
-            return msgs.TakeLast(limit).ToList();
+            return msgs.Where(m => !m.IsDeleted).TakeLast(limit).ToList();
+        }
+    }
+
+    public bool EditMessage(string channelId, string messageId, string newText)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var idx = msgs.FindIndex(m => m.Id == messageId);
+            if (idx < 0) return false;
+            var old = msgs[idx];
+            msgs[idx] = new ChannelMessage
+            {
+                Id = old.Id, ChannelId = old.ChannelId, SenderIp = old.SenderIp,
+                SenderNodeId = old.SenderNodeId, SenderName = old.SenderName,
+                Text = newText, FilePath = old.FilePath, Timestamp = old.Timestamp,
+                IsEdited = true, EditedAt = DateTime.UtcNow, IsPinned = old.IsPinned,
+                ReplyToId = old.ReplyToId, Reactions = old.Reactions
+            };
+            return true;
+        }
+    }
+
+    public bool DeleteMessage(string channelId, string messageId)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            msg.IsDeleted = true;
+            return true;
+        }
+    }
+
+    public bool PinMessage(string channelId, string messageId)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            msg.IsPinned = true;
+            return true;
+        }
+    }
+
+    public bool UnpinMessage(string channelId, string messageId)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            msg.IsPinned = false;
+            return true;
+        }
+    }
+
+    public IReadOnlyList<ChannelMessage> GetPinnedMessages(string channelId)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs))
+                return Array.Empty<ChannelMessage>();
+            return msgs.Where(m => m.IsPinned && !m.IsDeleted).ToList();
+        }
+    }
+
+    public bool AddReaction(string channelId, string messageId, string emoji, string reactorIp)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            if (!msg.Reactions.ContainsKey(emoji))
+                msg.Reactions[emoji] = new List<string>();
+            if (!msg.Reactions[emoji].Contains(reactorIp))
+                msg.Reactions[emoji].Add(reactorIp);
+            return true;
+        }
+    }
+
+    public bool RemoveReaction(string channelId, string messageId, string emoji, string reactorIp)
+    {
+        lock (_lock)
+        {
+            if (!_channelMessages.TryGetValue(channelId, out var msgs)) return false;
+            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
+            if (msg == null) return false;
+            if (msg.Reactions.TryGetValue(emoji, out var reactors))
+            {
+                reactors.Remove(reactorIp);
+                if (reactors.Count == 0)
+                    msg.Reactions.Remove(emoji);
+            }
+            return true;
         }
     }
 
@@ -126,12 +232,12 @@ public sealed class ChannelStore
         {
             if (!_directMessages.ContainsKey(key))
                 _directMessages[key] = new List<DirectMessage>();
-
             var msgs = _directMessages[key];
             msgs.Add(dm);
             if (msgs.Count > MaxDirectMessages)
                 msgs.RemoveAt(0);
         }
+        _unreadCounts.AddOrUpdate($"dm_{dm.SenderIp}", 1, (_, count) => count + 1);
     }
 
     public IReadOnlyList<DirectMessage> GetDirectMessages(string ip1, string ip2, int limit = 50)
@@ -145,61 +251,6 @@ public sealed class ChannelStore
         }
     }
 
-    public bool EditMessage(string channelId, string messageId, string newText)
-    {
-        lock (_lock)
-        {
-            if (!_channelMessages.TryGetValue(channelId, out var msgs))
-                return false;
-            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
-            if (msg == null) return false;
-            // Clone with new text since ChannelMessage is init-only on Text
-            var idx = msgs.IndexOf(msg);
-            msgs[idx] = new ChannelMessage
-            {
-                Id = msg.Id,
-                ChannelId = msg.ChannelId,
-                SenderIp = msg.SenderIp,
-                SenderNodeId = msg.SenderNodeId,
-                SenderName = msg.SenderName,
-                Text = newText,
-                FilePath = msg.FilePath,
-                Timestamp = msg.Timestamp,
-                IsEdited = true,
-                IsDeleted = msg.IsDeleted,
-                EditedAt = DateTime.UtcNow
-            };
-            return true;
-        }
-    }
-
-    public bool DeleteMessage(string channelId, string messageId)
-    {
-        lock (_lock)
-        {
-            if (!_channelMessages.TryGetValue(channelId, out var msgs))
-                return false;
-            var msg = msgs.FirstOrDefault(m => m.Id == messageId);
-            if (msg == null) return false;
-            var idx = msgs.IndexOf(msg);
-            msgs[idx] = new ChannelMessage
-            {
-                Id = msg.Id,
-                ChannelId = msg.ChannelId,
-                SenderIp = msg.SenderIp,
-                SenderNodeId = msg.SenderNodeId,
-                SenderName = msg.SenderName,
-                Text = "",
-                FilePath = msg.FilePath,
-                Timestamp = msg.Timestamp,
-                IsEdited = msg.IsEdited,
-                IsDeleted = true,
-                EditedAt = msg.EditedAt
-            };
-            return true;
-        }
-    }
-
     public IReadOnlyList<string> GetDmConversations(string myIp)
     {
         lock (_lock)
@@ -208,8 +259,7 @@ public sealed class ChannelStore
                 .Where(k => k.Contains(myIp))
                 .Select(k => k.Replace(myIp, "").Trim('|'))
                 .Where(ip => !string.IsNullOrEmpty(ip))
-                .Distinct()
-                .ToList();
+                .Distinct().ToList();
         }
     }
 
@@ -251,8 +301,7 @@ public sealed class ChannelStore
 
     public void IncrementDmUnread(string otherIp)
     {
-        var key = $"dm_{otherIp}";
-        _unreadCounts.AddOrUpdate(key, 1, (_, count) => count + 1);
+        _unreadCounts.AddOrUpdate($"dm_{otherIp}", 1, (_, count) => count + 1);
     }
 
     public int GetDmUnread(string otherIp)
@@ -271,19 +320,16 @@ public sealed class ChannelStore
         {
             var results = new List<ChannelMessage>();
             if (!_networkChannels.ContainsKey(networkName)) return results;
-
             foreach (var ch in _networkChannels[networkName])
             {
                 if (_channelMessages.TryGetValue(ch.Id, out var msgs))
                 {
                     var matches = msgs.Where(m => !m.IsDeleted &&
                         (m.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                         m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                         m.SenderIp.Contains(query, StringComparison.OrdinalIgnoreCase)));
+                         m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase)));
                     results.AddRange(matches);
                 }
             }
-
             return results.OrderByDescending(m => m.Timestamp).Take(limit).ToList();
         }
     }
