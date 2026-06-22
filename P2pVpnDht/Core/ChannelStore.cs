@@ -42,6 +42,7 @@ public sealed class ChannelStore
     private readonly ConcurrentDictionary<string, List<Channel>> _networkChannels = new();
     private readonly ConcurrentDictionary<string, List<ChannelMessage>> _channelMessages = new();
     private readonly ConcurrentDictionary<string, List<DirectMessage>> _directMessages = new();
+    private readonly ConcurrentDictionary<string, int> _unreadCounts = new();
     private readonly object _lock = new();
     private const int MaxMessagesPerChannel = 500;
     private const int MaxDirectMessages = 200;
@@ -105,6 +106,7 @@ public sealed class ChannelStore
             if (msgs.Count > MaxMessagesPerChannel)
                 msgs.RemoveAt(0);
         }
+        _unreadCounts.AddOrUpdate(channelId, 1, (_, count) => count + 1);
     }
 
     public IReadOnlyList<ChannelMessage> GetMessages(string channelId, int limit = 50)
@@ -225,5 +227,41 @@ public sealed class ChannelStore
         };
         foreach (var ch in _networkChannels[networkName])
             _channelMessages[ch.Id] = new List<ChannelMessage>();
+    }
+
+    public void IncrementUnread(string channelId, string excludeSenderIp)
+    {
+        _unreadCounts.AddOrUpdate(channelId, 1, (_, count) => count + 1);
+    }
+
+    public int GetUnreadCount(string channelId)
+    {
+        return _unreadCounts.TryGetValue(channelId, out var count) ? count : 0;
+    }
+
+    public void MarkAsRead(string channelId)
+    {
+        _unreadCounts.TryRemove(channelId, out _);
+    }
+
+    public IReadOnlyDictionary<string, int> GetAllUnread()
+    {
+        return _unreadCounts.ToDictionary(kv => kv.Key, kv => kv.Value);
+    }
+
+    public void IncrementDmUnread(string otherIp)
+    {
+        var key = $"dm_{otherIp}";
+        _unreadCounts.AddOrUpdate(key, 1, (_, count) => count + 1);
+    }
+
+    public int GetDmUnread(string otherIp)
+    {
+        return _unreadCounts.TryGetValue($"dm_{otherIp}", out var count) ? count : 0;
+    }
+
+    public void MarkDmAsRead(string otherIp)
+    {
+        _unreadCounts.TryRemove($"dm_{otherIp}", out _);
     }
 }

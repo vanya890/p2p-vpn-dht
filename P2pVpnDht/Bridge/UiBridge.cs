@@ -274,7 +274,8 @@ public sealed class UiBridge : IDisposable
                 "edit_message" => HandleEditMessage(root),
                 "delete_message" => HandleDeleteMessage(root),
                 "typing_indicator" => HandleTypingIndicator(root),
-                "get_unread" => HandleGetUnread(root),
+                "get_unread" => JsonSerializer.Serialize(new { unread = _node.ChannelStore.GetAllUnread() }, _jsonOptions),
+                "mark_read" => HandleMarkRead(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -460,6 +461,7 @@ public sealed class UiBridge : IDisposable
         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
         var messages = _node.ChannelStore.GetMessages(channelId, limit);
+        _node.ChannelStore.MarkAsRead(channelId);
         return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
     }
 
@@ -670,6 +672,7 @@ public sealed class UiBridge : IDisposable
             return JsonSerializer.Serialize(new { error = "otherIp required" }, _jsonOptions);
 
         var messages = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit);
+        _node.ChannelStore.MarkDmAsRead(otherIp);
         return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.SenderIp, m.SenderNodeId, m.SenderName, m.ReceiverIp, m.Text, m.Timestamp }) }, _jsonOptions);
     }
 
@@ -890,8 +893,14 @@ public sealed class UiBridge : IDisposable
         return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
-    private string HandleGetUnread(JsonElement root)
+    private string HandleMarkRead(JsonElement root)
     {
-        return JsonSerializer.Serialize(new { unread = new Dictionary<string, int>() }, _jsonOptions);
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+        var dmWith = root.TryGetProperty("dmWith", out var dEl) ? dEl.GetString() : null;
+        if (!string.IsNullOrEmpty(channelId))
+            _node.ChannelStore.MarkAsRead(channelId);
+        else if (dmWith != null)
+            _node.ChannelStore.MarkDmAsRead(dmWith);
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 }
