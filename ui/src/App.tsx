@@ -7,6 +7,7 @@ import MembersPanel from './components/MembersPanel';
 import SettingsModal from './components/SettingsModal';
 import InviteModal from './components/InviteModal';
 import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
+import FileTransferBar, { type TransferInfo } from './components/FileTransferBar';
 import type { Channel, ChannelMessage, DMConversation } from './types';
 
 const DEFAULT_CHANNEL = 'general';
@@ -25,6 +26,7 @@ export default function App() {
   const [dmPartnerName, setDmPartnerName] = useState('');
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
   const [activityFeed, setActivityFeed] = useState<ActivityEntry[]>([]);
+  const [transfers, setTransfers] = useState<TransferInfo[]>([]);
 
   const addActivity = useCallback((type: ActivityEntry['type'], message: string, data?: Record<string, string>) => {
     setActivityFeed(prev => [...prev, { id: Date.now().toString(), type, message, timestamp: new Date(), data }]);
@@ -232,19 +234,22 @@ export default function App() {
       />
 
       {/* Chat area */}
-      <ChatArea
-        channelName={selectedDM ? dmPartnerName : selectedChannel}
-        memberCount={peers.length + 1}
-        messages={currentMessages}
-        onSendMessage={handleSendMessage}
-        onFileShare={handleFileShare}
-        onTyping={handleTyping}
-        onInvite={!selectedDM ? handleInvite : undefined}
-        isDM={!!selectedDM}
-        dmPartner={dmPartnerName}
-        typingUsers={backend.typingUsers.filter(u => u !== username)}
-        username={username}
-      />
+      <div className="flex-1 flex flex-col min-w-0">
+        <ChatArea
+          channelName={selectedDM ? dmPartnerName : selectedChannel}
+          memberCount={peers.length + 1}
+          messages={currentMessages}
+          onSendMessage={handleSendMessage}
+          onFileShare={handleFileShare}
+          onTyping={handleTyping}
+          onInvite={!selectedDM ? handleInvite : undefined}
+          isDM={!!selectedDM}
+          dmPartner={dmPartnerName}
+          typingUsers={backend.typingUsers.filter(u => u !== username)}
+          username={username}
+        />
+        <FileTransferBar transfers={backend.transfers} />
+      </div>
 
       {/* Members panel */}
       <MembersPanel
@@ -270,7 +275,7 @@ export default function App() {
         onRefreshDHT={backend.getDHTDetail}
       />
 
-      {/* Activity Feed - below MembersPanel */}
+      {/* Activity Feed */}
       <ActivityFeed entries={activityFeed} />
 
       {/* Settings Modal */}

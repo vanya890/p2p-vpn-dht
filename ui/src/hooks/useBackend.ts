@@ -58,6 +58,7 @@ export function useBackend() {
   const [unreadCounts, setUnreadCounts] = useState<Record<string, number>>({});
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [transfers, setTransfers] = useState<Array<{id: string; fileName: string; fileSize: number; bytesTransferred: number; progress: number; status: string; targetIp: string}>>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
@@ -211,6 +212,8 @@ export function useBackend() {
             setInviteCode(data.inviteCode);
           } else if (data.unread !== undefined && typeof data.unread === 'object') {
             setUnreadCounts(data.unread);
+          } else if (data.transfers !== undefined && Array.isArray(data.transfers)) {
+            setTransfers(data.transfers);
           } else if (Array.isArray(data) && data.length > 0 && data[0].endpoint !== undefined) {
             if (data[0].connectedAt !== undefined) {
               setPeers(data);
@@ -363,6 +366,10 @@ export function useBackend() {
     sendAction('generate_invite');
   }, [sendAction]);
 
+  const getTransfers = useCallback(() => {
+    sendAction('get_transfers');
+  }, [sendAction]);
+
   const sendTyping = useCallback((channel: string) => {
     sendAction('typing', { channel });
   }, [sendAction]);
@@ -401,6 +408,7 @@ export function useBackend() {
     unreadCounts,
     settings,
     inviteCode,
+    transfers,
     addLog,
     connectToPeer,
     pingPeer,
@@ -429,6 +437,7 @@ export function useBackend() {
     removeFriend,
     getFriends,
     generateInvite,
+    getTransfers,
     sendTyping,
     markRead,
   };
