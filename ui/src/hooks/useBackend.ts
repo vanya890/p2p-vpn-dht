@@ -61,6 +61,7 @@ export function useBackend() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
+  const pendingMessagesRef = useRef<Array<{ action: string; data?: Record<string, unknown> }>>([]);
   const msgIdRef = useRef(100);
 
   const addLog = useCallback((level: LogEntry['level'], message: string, source?: string) => {
@@ -76,6 +77,16 @@ export function useBackend() {
   const sendAction = useCallback((action: string, data?: Record<string, unknown>) => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify({ action, ...data }));
+    } else {
+      pendingMessagesRef.current.push({ action, data });
+    }
+  }, []);
+
+  const flushPending = useCallback(() => {
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    while (pendingMessagesRef.current.length > 0) {
+      const msg = pendingMessagesRef.current.shift()!;
+      wsRef.current.send(JSON.stringify({ action: msg.action, ...msg.data }));
     }
   }, []);
 
@@ -91,6 +102,7 @@ export function useBackend() {
         setReconnectAttempt(0);
         addLog('info', 'Connected to P2P VPN backend', 'BRIDGE');
         sendAction('get_status');
+        flushPending();
         sendAction('get_peers');
         sendAction('get_dht');
         sendAction('get_stats');
