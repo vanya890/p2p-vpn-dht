@@ -392,6 +392,8 @@ public sealed class Node : IAsyncDisposable
         Interlocked.Add(ref _bytesReceived, data.Length);
         Interlocked.Increment(ref _packetsReceived);
 
+        UpdatePeerActivity(remote);
+
         var type = data[0];
         var payload = data[1..];
 
@@ -652,6 +654,19 @@ public sealed class Node : IAsyncDisposable
                 _logger.LogDebug(ex, "Network discovery error");
                 try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
+        }
+    }
+
+    private void UpdatePeerActivity(IPEndPoint remote)
+    {
+        PeerConnection? conn = null;
+        lock (_connLock)
+        {
+            conn = _connections.Values.FirstOrDefault(c => c.Record.Endpoint.Equals(remote));
+        }
+        if (conn != null)
+        {
+            conn.LastActivity = DateTime.UtcNow;
         }
     }
 
