@@ -283,6 +283,7 @@ public sealed class UiBridge : IDisposable
                 "unpin_message" => HandleUnpinMessage(root),
                 "get_pinned" => HandleGetPinned(root),
                 "get_transfers" => HandleGetTransfers(),
+                "get_network_health" => JsonSerializer.Serialize(GetNetworkHealth(), _jsonOptions),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -990,4 +991,26 @@ public sealed class UiBridge : IDisposable
         }).ToList();
         return JsonSerializer.Serialize(new { transfers }, _jsonOptions);
     }
+
+    private object GetNetworkHealth() => new
+    {
+        nodeId = _node.NodeIdHex,
+        virtualIp = _node.VirtualIp,
+        network = _node.Config.NetworkName,
+        uptime = (long)_node.Uptime.TotalSeconds,
+        bytesSent = _node.BytesSent,
+        bytesReceived = _node.BytesReceived,
+        packetsSent = _node.PacketsSent,
+        packetsReceived = _node.PacketsReceived,
+        handshakeCount = _node.HandshakeCount,
+        peerCount = _node.PeerCount,
+        dhtCount = _node.Dht.PeerCount,
+        activeConnections = _node.Connections.Values.Count(c => c.IsAlive),
+        avgLatency = _node.Connections.Values.Where(c => c.IsAlive && c.LastLatencyMs > 0).Select(c => c.LastLatencyMs).DefaultIfEmpty(0).Average(),
+        avgPacketLoss = _node.Connections.Values.Where(c => c.IsAlive).Select(c => c.PacketLossPercent).DefaultIfEmpty(0).Average(),
+        externalEndpoint = _node.ExternalEndpoint?.ToString(),
+        channels = _node.ChannelStore.GetChannels(_node.Config.NetworkName).Count,
+        totalMessages = _node.ChannelStore.GetChannels(_node.Config.NetworkName)
+            .Sum(ch => _node.ChannelStore.GetMessages(ch.Id, 9999).Count)
+    };
 }
