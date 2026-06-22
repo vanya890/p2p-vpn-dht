@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { X, Plus, Lock, Globe } from 'lucide-react';
+import { X, Plus, Lock, Globe, Copy, Check } from 'lucide-react';
 
 interface Props {
   mode: 'create' | 'join';
@@ -12,6 +12,7 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [description, setDescription] = useState('');
+  const [copied, setCopied] = useState(false);
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
@@ -32,28 +33,36 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
           <button onClick={onClose} className="text-gray-500 hover:text-gray-300 p-1 rounded transition-colors"><X size={16} /></button>
         </div>
         <form onSubmit={handleSubmit} className="px-6 py-5 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-gray-400 mb-1.5">Network Name</label>
-            <input autoFocus type="text" placeholder={mode === 'create' ? 'My Gaming Network' : 'Enter exact network name'} value={name} onChange={e => setName(e.target.value)} className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors" />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-gray-400 mb-1.5"><div className="flex items-center gap-1"><Lock size={10} />{mode === 'create' ? 'Password (optional)' : 'Password'}</div></label>
-            <input type="password" placeholder="Leave empty for open network" value={password} onChange={e => setPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors" />
-          </div>
-          {mode === 'create' && (
-            <div>
-              <label className="block text-xs font-medium text-gray-400 mb-1.5">Description (optional)</label>
-              <input type="text" placeholder="Describe your network" value={description} onChange={e => setDescription(e.target.value)} className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors" />
+          {mode === 'join' && (
+            <div className="bg-[#5865f2]/10 border border-[#5865f2]/20 rounded-lg px-4 py-3">
+              <p className="text-xs text-blue-300 mb-2">Paste an invite code from a friend. Format: <code className="bg-white/10 px-1 rounded text-[10px]">P2PVPN:network:ip:port</code></p>
+              <p className="text-[10px] text-gray-500">Or just enter the IP:port of a peer on your local network.</p>
             </div>
           )}
-          {mode === 'join' && (
-            <div className="bg-blue-500/10 border border-blue-500/20 rounded-lg px-4 py-3">
-              <p className="text-xs text-blue-300">P2P VPN uses DHT peer discovery — no central server needed. Connects directly via NAT traversal.</p>
-            </div>
+          <div>
+            <label className="block text-xs font-medium text-gray-400 mb-1.5">
+              {mode === 'create' ? 'Network Name' : 'Invite Code or IP:port'}
+            </label>
+            <input autoFocus type="text"
+              placeholder={mode === 'create' ? 'My Gaming Network' : 'P2PVPN:MyNetwork:192.168.1.5:9876'}
+              value={name} onChange={e => setName(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors font-mono" />
+          </div>
+          {mode === 'create' && (
+            <>
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1.5">Password (optional)</label>
+                <input type="password" placeholder="Leave empty for open network" value={password} onChange={e => setPassword(e.target.value)} className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors" />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-400 mb-1.5">Description (optional)</label>
+                <input type="text" placeholder="Describe your network" value={description} onChange={e => setDescription(e.target.value)} className="w-full px-3 py-2.5 rounded-lg bg-white/5 border border-white/10 text-white text-sm placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors" />
+              </div>
+            </>
           )}
           <div className="flex gap-3 pt-1">
             <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors border border-white/10">Cancel</button>
-            <button type="submit" disabled={!name.trim()} className="flex-1 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors">{mode === 'create' ? 'Create Network' : 'Join Network'}</button>
+            <button type="submit" disabled={!name.trim()} className="flex-1 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors">{mode === 'create' ? 'Create Network' : 'Join'}</button>
           </div>
         </form>
       </div>

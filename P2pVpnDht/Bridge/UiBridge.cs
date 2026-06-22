@@ -256,6 +256,7 @@ public sealed class UiBridge : IDisposable
                 "get_messages" => HandleGetMessages(root),
                 "send_message" => HandleSendMessage(root),
                 "generate_invite" => HandleGenerateInvite(root),
+                "get_invite_code" => GetInviteCode(),
                 "import_invite" => HandleImportInvite(root),
                 "delete_channel" => HandleDeleteChannel(root),
                 "get_settings" => JsonSerializer.Serialize(GetSettings(), _jsonOptions),
@@ -520,6 +521,14 @@ public sealed class UiBridge : IDisposable
         return JsonSerializer.Serialize(new { ok = true, code, path = invitePath, network, endpoint }, _jsonOptions);
     }
 
+    private string GetInviteCode()
+    {
+        var network = _node.Config.NetworkName;
+        var endpoint = _node.ExternalEndpoint?.ToString() ?? $"127.0.0.1:{_node.Config.UdpPort}";
+        var code = InviteFile.GenerateShareCode(network, endpoint);
+        return JsonSerializer.Serialize(new { ok = true, code, network, endpoint }, _jsonOptions);
+    }
+
     private string HandleImportInvite(JsonElement root)
     {
         var code = root.TryGetProperty("code", out var cEl) ? cEl.GetString() ?? "" : "";
@@ -550,25 +559,45 @@ public sealed class UiBridge : IDisposable
 
         if (!string.IsNullOrEmpty(code))
         {
-            var parts = code.Split(':', 2);
-            if (parts.Length == 2)
+            // Support formats: "P2PVPN:network:ip:port" or "network:ip:port" or "ip:port"
+            var cleanCode = code.Trim();
+            if (cleanCode.StartsWith("P2PVPN:"))
+                cleanCode = cleanCode[7..];
+
+            string? network = null;
+            string endpoint;
+
+            var parts = cleanCode.Split(':', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 3)
             {
-                _ = Task.Run(async () =>
-                {
-                    try
-                    {
-                        _node.NetworkStore.Add(parts[0]);
-                        var epParts = parts[1].Split(':');
-                        if (epParts.Length == 2 && int.TryParse(epParts[1], out var port))
-                        {
-                            var ep = new IPEndPoint(IPAddress.Parse(epParts[0]), port);
-                            await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
-                        }
-                    }
-                    catch (Exception ex) { _logger.LogError(ex, "Import code error"); }
-                });
-                return JsonSerializer.Serialize(new { ok = true, network = parts[0], endpoint = parts[1] }, _jsonOptions);
+                network = parts[0];
+                endpoint = $"{parts[1]}:{parts[2]}";
             }
+            else if (parts.Length == 2 && int.TryParse(parts[^1], out _))
+            {
+                endpoint = cleanCode;
+            }
+            else
+            {
+                return JsonSerializer.Serialize(new { error = "Invalid code format. Expected: P2PVPN:network:ip:port or ip:port" }, _jsonOptions);
+            }
+
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    if (network != null) _node.NetworkStore.Add(network);
+                    var epParts = endpoint.Split(':');
+                    if (epParts.Length == 2 && int.TryParse(epParts[1], out var port))
+                    {
+                        var ep = new IPEndPoint(IPAddress.Parse(epParts[0]), port);
+                        _logger.LogInformation("Connecting to invite endpoint: {Endpoint}", ep);
+                        await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                    }
+                }
+                catch (Exception ex) { _logger.LogError(ex, "Import code error"); }
+            });
+            return JsonSerializer.Serialize(new { ok = true, network, endpoint }, _jsonOptions);
         }
 
         return JsonSerializer.Serialize(new { error = "Provide code or path" }, _jsonOptions);

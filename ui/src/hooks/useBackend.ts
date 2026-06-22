@@ -113,6 +113,7 @@ export function useBackend() {
         sendAction('get_dm_conversations');
         sendAction('get_friends');
         sendAction('get_dht_detail');
+        sendAction('get_invite_code');
       };
 
       ws.onmessage = (event) => {
@@ -208,6 +209,8 @@ export function useBackend() {
             setFriends(data.friends);
           } else if (data.dhtDetail !== undefined) {
             setDhtDetail(data.dhtDetail);
+          } else if (data.code !== undefined && data.network !== undefined && data.endpoint !== undefined) {
+            setInviteCode(data.code);
           } else if (data.inviteCode !== undefined) {
             setInviteCode(data.inviteCode);
           } else if (data.unread !== undefined && typeof data.unread === 'object') {
@@ -366,6 +369,11 @@ export function useBackend() {
     sendAction('generate_invite');
   }, [sendAction]);
 
+  const importInvite = useCallback((code: string) => {
+    sendAction('import_invite', { code });
+    addLog('info', `Importing invite: ${code}`, 'SYSTEM');
+  }, [sendAction, addLog]);
+
   const getTransfers = useCallback(() => {
     sendAction('get_transfers');
   }, [sendAction]);
@@ -437,6 +445,7 @@ export function useBackend() {
     removeFriend,
     getFriends,
     generateInvite,
+    importInvite,
     getTransfers,
     sendTyping,
     markRead,

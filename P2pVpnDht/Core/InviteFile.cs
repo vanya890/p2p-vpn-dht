@@ -40,10 +40,7 @@ public static class InviteFile
 
     public static string GenerateShareCode(string networkName, string endpoint)
     {
-        var code = $"{networkName}:{endpoint}";
-        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(code));
-        var shortCode = Convert.ToHexString(hash[..4]).ToLower();
-        return $"{networkName}-{shortCode}";
+        return $"P2PVPN:{networkName}:{endpoint}";
     }
 
     public static (string Network, string Endpoint)? Parse(byte[] data, byte[]? encryptionKey = null)

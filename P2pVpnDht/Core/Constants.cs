@@ -67,7 +67,7 @@ public static class Constants
     public const int HolePunchDelayMs = 200;
     public const int ErrorRetryDelayMs = 5000;
     public const int LongErrorRetryDelayMs = 10000;
-    public const int ConnectionMaintenanceIntervalSec = 30;
+    public const int ConnectionMaintenanceIntervalSec = 5;
     public const int StatsBroadcastIntervalMs = 5000;
     public const int LanBroadcastIntervalMs = 3000;
     public const int BroadcastWaitTimeoutMs = 1000;

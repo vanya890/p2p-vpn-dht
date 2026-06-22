@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, VolumeX, Mic, MicOff, X, Users, MessageCircle } from 'lucide-react';
+import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, VolumeX, Mic, MicOff, X, Users, MessageCircle, UserPlus, Copy, Check } from 'lucide-react';
 import type { Channel, DMConversation } from '../types';
 
 interface ChannelSidebarProps {
@@ -16,11 +16,13 @@ interface ChannelSidebarProps {
   username: string;
   avatarColor: string;
   unreadCounts: Record<string, number>;
+  inviteCode?: string | null;
+  onShowInvite: () => void;
 }
 
 export default function ChannelSidebar({
   networkName, channels, selectedChannel, onSelectChannel, onCreateChannel, onDeleteChannel,
-  dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor, unreadCounts,
+  dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor, unreadCounts, inviteCode, onShowInvite,
 }: ChannelSidebarProps) {
   const [channelsCollapsed, setChannelsCollapsed] = useState(false);
   const [dmCollapsed, setDmCollapsed] = useState(false);
@@ -42,12 +44,19 @@ export default function ChannelSidebar({
       {/* Network header */}
       <div className="h-12 px-4 flex items-center justify-between border-b border-[#1f2023] shadow-sm cursor-pointer hover:bg-[#35373c] transition-colors group">
         <span className="text-white font-semibold text-[15px] truncate">{networkName}</span>
-        <button
-          onClick={e => { e.stopPropagation(); onOpenSettings(); }}
-          className="text-gray-500 hover:text-gray-300 transition-colors opacity-0 group-hover:opacity-100"
-        >
-          <Settings size={16} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button onClick={(e) => { e.stopPropagation(); onShowInvite(); }}
+            className="text-[#23a55a] hover:text-[#1a9c4a] transition-colors p-1 rounded"
+            title="Invite friends">
+            <UserPlus size={16} />
+          </button>
+          <button
+            onClick={e => { e.stopPropagation(); onOpenSettings(); }}
+            className="text-gray-500 hover:text-gray-300 transition-colors opacity-0 group-hover:opacity-100"
+          >
+            <Settings size={16} />
+          </button>
+        </div>
       </div>
 
       {/* Channel list */}

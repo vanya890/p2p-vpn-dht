@@ -6,6 +6,7 @@ import ChatArea from './components/ChatArea';
 import MembersPanel from './components/MembersPanel';
 import SettingsModal from './components/SettingsModal';
 import InviteModal from './components/InviteModal';
+import NetworkModal from './components/NetworkModal';
 import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
 import FileTransferBar, { type TransferInfo } from './components/FileTransferBar';
 import type { Channel, ChannelMessage, DMConversation } from './types';
@@ -22,6 +23,8 @@ export default function App() {
   const [localMessages, setLocalMessages] = useState<ChannelMessage[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showJoinModal, setShowJoinModal] = useState(false);
   const [selectedDM, setSelectedDM] = useState<string | null>(null);
   const [dmPartnerName, setDmPartnerName] = useState('');
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
@@ -192,10 +195,26 @@ export default function App() {
     }
   }, [backend, selectedChannel, selectedDM]);
 
-  const handleInvite = useCallback(() => {
+  const handleCreateNetwork = useCallback((name: string) => {
+    if (backend.connected) backend.createNetworkBackend(name);
+    setLocalChannels(prev => prev.length > 0 ? prev : [{ id: 'general', name: 'general', network: name, createdAt: new Date(), isDefault: true }]);
+    setSelectedNetwork(name);
+    setShowCreateModal(false);
+    backend.generateInvite();
+    setShowInvite(true);
+    addActivity('channel_created', `Network "${name}" created`);
+  }, [backend, addActivity]);
+
+  const handleJoinNetwork = useCallback((code: string) => {
     if (backend.connected) {
-      backend.generateInvite();
+      backend.importInvite(code);
+      addActivity('peer_connected', `Connecting via invite code...`);
     }
+    setShowJoinModal(false);
+  }, [backend, addActivity]);
+
+  const handleInvite = useCallback(() => {
+    if (backend.connected) backend.generateInvite();
     setShowInvite(true);
   }, [backend]);
 
@@ -213,8 +232,8 @@ export default function App() {
         networks={networks}
         selected={selectedNetwork}
         onSelect={handleSelectNetwork}
-        onCreate={() => backend.createNetworkBackend('new-network')}
-        onJoin={() => {}}
+        onCreate={() => setShowCreateModal(true)}
+        onJoin={() => setShowJoinModal(true)}
       />
 
       {/* Channel sidebar */}
@@ -232,6 +251,8 @@ export default function App() {
         username={username}
         avatarColor={avatarColor}
         unreadCounts={backend.unreadCounts}
+        inviteCode={backend.inviteCode}
+        onShowInvite={handleInvite}
       />
 
       {/* Chat area */}
@@ -307,6 +328,19 @@ export default function App() {
           inviteCode={backend.inviteCode}
           onClose={() => setShowInvite(false)}
         />
+      )}
+
+      {/* Create Network Modal */}
+      {showCreateModal && (
+        <NetworkModal mode="create" onClose={() => setShowCreateModal(false)}
+          onCreate={(name, _pw, _desc) => handleCreateNetwork(name)}
+          onJoin={() => {}} />
+      )}
+
+      {/* Join Network Modal */}
+      {showJoinModal && (
+        <NetworkModal mode="join" onClose={() => setShowJoinModal(false)}
+          onCreate={() => {}} onJoin={(code) => handleJoinNetwork(code)} />
       )}
     </div>
   );
