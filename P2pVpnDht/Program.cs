@@ -60,9 +60,11 @@ class Program
             logger.LogError(ex, "Node start failed");
         }
 
+        var bridgePort = Constants.DefaultUiBridgePort;
+
         try
         {
-            _bridge = new UiBridge(_node!, 8765, loggerFactory.CreateLogger<UiBridge>());
+            _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
             _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
         }
         catch (Exception ex)
@@ -72,8 +74,8 @@ class Program
 
         PersistentConfig.Save(config);
 
-        // Now launch the GUI — backend is guaranteed to be listening
-        var guiForm = new Gui.MainForm("http://127.0.0.1:8765");
+        // Launch main GUI window (WebView2 hosting React UI)
+        var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
         guiForm.FormClosed += (_, _) => _cts.Cancel();
 
         _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
