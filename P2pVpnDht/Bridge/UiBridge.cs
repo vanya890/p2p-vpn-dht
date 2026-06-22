@@ -256,6 +256,7 @@ public sealed class UiBridge : IDisposable
                 "get_messages" => HandleGetMessages(root),
                 "send_message" => HandleSendMessage(root),
                 "generate_invite" => HandleGenerateInvite(root),
+                "import_invite" => HandleImportInvite(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -484,6 +485,60 @@ public sealed class UiBridge : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(invitePath)!);
         InviteFile.SaveToFile(invitePath, inviteData);
         return JsonSerializer.Serialize(new { ok = true, code, path = invitePath, network, endpoint }, _jsonOptions);
+    }
+
+    private string HandleImportInvite(JsonElement root)
+    {
+        var code = root.TryGetProperty("code", out var cEl) ? cEl.GetString() ?? "" : "";
+        var filePath = root.TryGetProperty("path", out var pEl) ? pEl.GetString() ?? "" : "";
+
+        if (!string.IsNullOrEmpty(filePath))
+        {
+            var data = InviteFile.LoadFromFile(filePath);
+            if (data == null) return _staticJsonCache["no_path"];
+            var parsed = InviteFile.Parse(data);
+            if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    _node.NetworkStore.Add(parsed.Value.Network);
+                    var parts = parsed.Value.Endpoint.Split(':');
+                    if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                    {
+                        var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
+                        await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                    }
+                }
+                catch (Exception ex) { _logger.LogError(ex, "Import invite error"); }
+            });
+            return JsonSerializer.Serialize(new { ok = true, parsed.Value.Network, parsed.Value.Endpoint }, _jsonOptions);
+        }
+
+        if (!string.IsNullOrEmpty(code))
+        {
+            var parts = code.Split(':', 2);
+            if (parts.Length == 2)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        _node.NetworkStore.Add(parts[0]);
+                        var epParts = parts[1].Split(':');
+                        if (epParts.Length == 2 && int.TryParse(epParts[1], out var port))
+                        {
+                            var ep = new IPEndPoint(IPAddress.Parse(epParts[0]), port);
+                            await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                        }
+                    }
+                    catch (Exception ex) { _logger.LogError(ex, "Import code error"); }
+                });
+                return JsonSerializer.Serialize(new { ok = true, network = parts[0], endpoint = parts[1] }, _jsonOptions);
+            }
+        }
+
+        return JsonSerializer.Serialize(new { error = "Provide code or path" }, _jsonOptions);
     }
 
     private object GetStatus() => new
