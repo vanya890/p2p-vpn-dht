@@ -13,6 +13,7 @@ interface ChatAreaProps {
   isDM?: boolean;
   dmPartner?: string;
   typingUsers?: string[];
+  username?: string;
 }
 
 function formatTime(date: Date) {
@@ -51,7 +52,7 @@ function renderTextWithLinks(text: string) {
   });
 }
 
-export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [] }: ChatAreaProps) {
+export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '' }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
@@ -63,6 +64,20 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingMsg) { setEditingMsg(null); setEditText(''); }
+      }
+      if (e.ctrlKey && e.key === 'e' && !editingMsg && messages.length > 0) {
+        const myLastMsg = [...messages].reverse().find(m => m.sender === 'You' || m.sender === username);
+        if (myLastMsg) { setEditingMsg(myLastMsg.id); setEditText(myLastMsg.text); e.preventDefault(); }
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [editingMsg, messages]);
 
   const handleSend = () => {
     const trimmed = input.trim();

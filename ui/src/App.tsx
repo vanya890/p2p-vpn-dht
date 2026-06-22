@@ -224,6 +224,7 @@ export default function App() {
         isDM={!!selectedDM}
         dmPartner={dmPartnerName}
         typingUsers={backend.typingUsers.filter(u => u !== username)}
+        username={username}
       />
 
       {/* Members panel */}
