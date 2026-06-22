@@ -1,4 +1,5 @@
 using System.Net;
+using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Dht;
 
@@ -23,7 +24,7 @@ public sealed record NodeRecord
     public int FailedPings { get; set; } = 0;
 
     /// <summary>Узел считается живым если отвечал в последние 15 минут.</summary>
-    public bool IsAlive => (DateTime.UtcNow - LastResponded).TotalMinutes < 15;
+    public bool IsAlive => (DateTime.UtcNow - LastResponded).TotalMinutes < Constants.NodeAliveTimeoutMinutes;
 
     public override string ToString() => $"{Convert.ToHexString(NodeId)[..8]}... @ {Endpoint}";
 }

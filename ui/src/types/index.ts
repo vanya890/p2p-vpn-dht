@@ -67,3 +67,20 @@ export interface LogEntry {
   message: string;
   source?: string;
 }
+
+export interface Channel {
+  id: string;
+  name: string;
+  network: string;
+  description?: string;
+  createdAt: Date;
+}
+
+export interface ChannelMessage {
+  id: string;
+  channel: string;
+  sender: string;
+  senderName: string;
+  text: string;
+  timestamp: Date;
+}

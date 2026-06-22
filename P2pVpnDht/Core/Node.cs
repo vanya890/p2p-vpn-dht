@@ -31,6 +31,7 @@ public sealed class Node : IAsyncDisposable
     private readonly Dictionary<string, CipherSession> _endpointToSession = new();
     private readonly object _connLock = new();
     private readonly NetworkStore _networkStore = new();
+    private readonly ChannelStore _channelStore = new();
     private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _rateLimiter = new();
     private const int MaxMessagesPerIpPerSecond = 100;
     private Features.ChatService? _chatService;
@@ -63,6 +64,7 @@ public sealed class Node : IAsyncDisposable
     public Features.ChatService? Chat => _chatService;
     public Features.FileShareService? FileShare => _fileService;
     public NetworkStore NetworkStore => _networkStore;
+    public ChannelStore ChannelStore => _channelStore;
 
     public long BytesSent => Interlocked.Read(ref _bytesSent);
     public long BytesReceived => Interlocked.Read(ref _bytesReceived);

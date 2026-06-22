@@ -3,30 +3,18 @@
 @tailwind utilities;
 
 @layer base {
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
   body {
-    @apply bg-[#131826] text-white antialiased;
-    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    @apply bg-[#313338] text-white antialiased;
+    font-family: 'gg sans', 'Noto Sans', 'Helvetica Neue', Helvetica, Arial, sans-serif;
   }
 }
 
-@layer components {
-  .field-input {
-    @apply w-full px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-sm
-           placeholder-gray-600 focus:outline-none focus:border-blue-500/50 transition-colors;
-    color: white;
-  }
-  select.field-input {
-    color: white;
-    background-color: rgba(255,255,255,0.08);
-    color-scheme: dark;
-  }
-  select.field-input option {
-    background-color: #1a1f2e;
-    color: white;
-  }
-}
-
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-track { background: transparent; }
-::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 9999px; }
-::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.2); }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: #2b2d31; }
+::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #141517; }

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Peer, LogEntry, TunnelStats, DHTNode } from '../types';
+import { Peer, LogEntry, TunnelStats, DHTNode, Channel, ChannelMessage } from '../types';
 
 const WS_URL = 'ws://127.0.0.1:8765';
 
@@ -45,9 +45,12 @@ export function useBackend() {
   const [stats, setStats] = useState<BackendStats | null>(null);
   const [knownNetworks, setKnownNetworks] = useState<string[]>([]);
   const [logs, setLogs] = useState<LogEntry[]>([]);
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [messages, setMessages] = useState<ChannelMessage[]>([]);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
+  const msgIdRef = useRef(100);
 
   const addLog = useCallback((level: LogEntry['level'], message: string, source?: string) => {
     setLogs(prev => [{
@@ -80,6 +83,7 @@ export function useBackend() {
         sendAction('get_dht');
         sendAction('get_stats');
         sendAction('get_networks');
+        sendAction('get_channels');
       };
 
       ws.onmessage = (event) => {
@@ -92,12 +96,46 @@ export function useBackend() {
           } else if (data.event === 'peer_disconnected') {
             addLog('warn', `Peer disconnected: ${data.data.virtualIp}`, 'VPN');
             refreshPeers();
-          } else           if (data.event === 'stats_update') {
+          } else if (data.event === 'stats_update') {
             setStats(data.data);
           } else if (data.event === 'chat_message') {
             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
+          } else if (data.event === 'channel_message') {
+            const msg: ChannelMessage = {
+              id: String(msgIdRef.current++),
+              channel: data.data.channel,
+              sender: data.data.sender,
+              senderName: data.data.senderName || data.data.sender,
+              text: data.data.text,
+              timestamp: new Date(data.data.timestamp || Date.now()),
+            };
+            setMessages(prev => [...prev, msg]);
+          } else if (data.event === 'channel_created') {
+            const ch: Channel = {
+              id: data.data.id || data.data.name,
+              name: data.data.name,
+              network: data.data.network || '',
+              createdAt: new Date(data.data.timestamp || Date.now()),
+            };
+            setChannels(prev => [...prev, ch]);
           } else if (data.event === 'file_announced') {
             addLog('info', `[File] ${data.data.sender} sharing: ${data.data.fileName}`, 'FILE');
+          } else if (data.channels !== undefined && Array.isArray(data.channels)) {
+            setChannels(data.channels.map((c: Channel, i: number) => ({
+              id: c.id || c.name || String(i),
+              name: c.name,
+              network: c.network || '',
+              createdAt: c.createdAt ? new Date(c.createdAt) : new Date(),
+            })));
+          } else if (data.messages !== undefined && Array.isArray(data.messages)) {
+            setMessages(data.messages.map((m: ChannelMessage, i: number) => ({
+              id: m.id || String(msgIdRef.current++),
+              channel: m.channel,
+              sender: m.sender,
+              senderName: m.senderName || m.sender,
+              text: m.text,
+              timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+            })));
           } else if (data.networks !== undefined && Array.isArray(data.networks)) {
             setKnownNetworks(data.networks);
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
@@ -180,12 +218,29 @@ export function useBackend() {
   const saveConfig = useCallback(() => {
     sendAction('save_config');
     addLog('info', 'Config saved', 'SYSTEM');
-  }, [sendAction, addLog]);
+  }, [addLog]);
 
   const removeNetwork = useCallback((name: string) => {
     sendAction('remove_network', { name });
     addLog('warn', `Removed network: ${name}`, 'SYSTEM');
   }, [sendAction, addLog]);
+
+  const getChannels = useCallback(() => {
+    sendAction('get_channels');
+  }, [sendAction]);
+
+  const createChannel = useCallback((name: string) => {
+    sendAction('create_channel', { name });
+    addLog('info', `Created channel: #${name}`, 'CHANNEL');
+  }, [sendAction, addLog]);
+
+  const getMessages = useCallback((channel: string) => {
+    sendAction('get_messages', { channel });
+  }, [sendAction]);
+
+  const sendMessage = useCallback((channel: string, text: string) => {
+    sendAction('send_message', { channel, text });
+  }, [sendAction]);
 
   useEffect(() => {
     connect();
@@ -205,6 +260,8 @@ export function useBackend() {
     stats,
     knownNetworks,
     logs,
+    channels,
+    messages,
     addLog,
     connectToPeer,
     pingPeer,
@@ -217,7 +274,11 @@ export function useBackend() {
     saveConfig,
     removeNetwork,
     refreshAll,
-    refreshPeers
+    refreshPeers,
+    getChannels,
+    createChannel,
+    getMessages,
+    sendMessage,
   };
 }
 

@@ -251,6 +251,11 @@ public sealed class UiBridge : IDisposable
                 "create_network" => HandleCreateNetwork(root),
                 "get_networks" => JsonSerializer.Serialize(GetKnownNetworks(), _jsonOptions),
                 "remove_network" => HandleRemoveNetwork(root),
+                "get_channels" => HandleGetChannels(root),
+                "create_channel" => HandleCreateChannel(root),
+                "get_messages" => HandleGetMessages(root),
+                "send_message" => HandleSendMessage(root),
+                "generate_invite" => HandleGenerateInvite(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -411,6 +416,74 @@ public sealed class UiBridge : IDisposable
         _node.NetworkStore.Remove(name);
         _logger.LogInformation("Removed network: {Network}", name);
         return JsonSerializer.Serialize(new { ok = true, name }, _jsonOptions);
+    }
+
+    private string HandleGetChannels(JsonElement root)
+    {
+        var network = root.TryGetProperty("network", out var n) ? n.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        var channels = _node.ChannelStore.GetChannels(network);
+        return JsonSerializer.Serialize(new { channels = channels.Select(c => new { c.Id, c.Name, c.Type, c.CreatedAt }) }, _jsonOptions);
+    }
+
+    private string HandleCreateChannel(JsonElement root)
+    {
+        var name = root.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+        var type = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "text" : "text";
+        var network = root.TryGetProperty("network", out var netEl) ? netEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        if (string.IsNullOrEmpty(name)) return _staticJsonCache["name_required"];
+        var ch = _node.ChannelStore.CreateChannel(network, name, type);
+        _ = BroadcastEventAsync("channel_created", new { ch.Id, ch.Name, ch.Type, network });
+        return JsonSerializer.Serialize(new { ok = true, ch.Id, ch.Name, ch.Type }, _jsonOptions);
+    }
+
+    private string HandleGetMessages(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
+        var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
+        var messages = _node.ChannelStore.GetMessages(channelId, limit);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
+    }
+
+    private string HandleSendMessage(JsonElement root)
+    {
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
+        var text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(text)) return _staticJsonCache["no_text"];
+
+        var msg = new P2pVpnDht.Core.ChannelMessage
+        {
+            ChannelId = channelId,
+            SenderIp = _node.VirtualIp,
+            SenderName = "You",
+            Text = text
+        };
+        _node.ChannelStore.AddMessage(channelId, msg);
+
+        if (_node.Chat != null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await _node.Chat.SendAsync($"[{channelId}] {text}"); }
+                catch (Exception ex) { _logger.LogError(ex, "Channel message send error"); }
+            });
+        }
+
+        _ = BroadcastEventAsync("channel_message", new { msg.Id, msg.ChannelId, msg.SenderIp, msg.SenderName, msg.Text, msg.Timestamp });
+        return JsonSerializer.Serialize(new { ok = true, msg.Id }, _jsonOptions);
+    }
+
+    private string HandleGenerateInvite(JsonElement root)
+    {
+        var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+        var endpoint = _node.ExternalEndpoint?.ToString() ?? $"127.0.0.1:{_node.Config.UdpPort}";
+        var code = InviteFile.GenerateShareCode(network, endpoint);
+        var inviteData = InviteFile.Generate(network, endpoint);
+        var invitePath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            Constants.AppDataFolder, "invites", $"{network}.p2pvpn");
+        Directory.CreateDirectory(Path.GetDirectoryName(invitePath)!);
+        InviteFile.SaveToFile(invitePath, inviteData);
+        return JsonSerializer.Serialize(new { ok = true, code, path = invitePath, network, endpoint }, _jsonOptions);
     }
 
     private object GetStatus() => new

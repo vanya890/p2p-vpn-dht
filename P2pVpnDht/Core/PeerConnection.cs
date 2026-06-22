@@ -18,7 +18,7 @@ public sealed class PeerConnection : IDisposable
         set => _lastActivity = value;
     }
 
-    public bool IsAlive => (DateTime.UtcNow - _lastActivity).TotalMinutes < 5;
+    public bool IsAlive => (DateTime.UtcNow - _lastActivity).TotalMinutes < Constants.PeerAliveTimeoutMinutes;
 
     public PeerConnection(Dht.NodeRecord record, string virtualIp)
     {
