@@ -42,6 +42,7 @@ interface BackendStats {
 
 export function useBackend() {
   const [connected, setConnected] = useState(false);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [status, setStatus] = useState<BackendStatus | null>(null);
   const [peers, setPeers] = useState<BackendPeer[]>([]);
   const [dhtNodes, setDhtNodes] = useState<BackendDhtNode[]>([]);
@@ -87,6 +88,7 @@ export function useBackend() {
 
       ws.onopen = () => {
         setConnected(true);
+        setReconnectAttempt(0);
         addLog('info', 'Connected to P2P VPN backend', 'BRIDGE');
         sendAction('get_status');
         sendAction('get_peers');
@@ -210,7 +212,9 @@ export function useBackend() {
       ws.onclose = () => {
         setConnected(false);
         addLog('warn', 'Disconnected from backend', 'BRIDGE');
-        reconnectTimer.current = window.setTimeout(connect, 3000);
+        reconnectTimer.current = window.setTimeout(connect, Math.min(3000 * Math.pow(2, reconnectAttempt), 30000));
+        setReconnectAttempt(a => a + 1);
+        addLog('warn', 'Disconnected from backend, reconnecting...', 'BRIDGE');
       };
 
       ws.onerror = () => {
@@ -369,6 +373,7 @@ export function useBackend() {
 
   return {
     connected,
+    reconnectAttempt,
     status,
     peers,
     dhtNodes,
