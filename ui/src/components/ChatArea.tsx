@@ -15,6 +15,8 @@ interface ChatAreaProps {
   dmPartner?: string;
   typingUsers?: string[];
   username?: string;
+  scrollPositions?: React.MutableRefObject<Record<string, number>>;
+  scrollKey?: string;
 }
 
 function formatTime(date: Date) {
@@ -89,7 +91,7 @@ function renderInlineFormatting(text: string) {
   return parts.length > 0 ? parts : text;
 }
 
-export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '' }: ChatAreaProps) {
+export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '', scrollPositions, scrollKey }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
@@ -99,9 +101,24 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<number | undefined>(undefined);
 
+  const containerRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+    if (scrollPositions && scrollKey) {
+      const saved = scrollPositions.current[scrollKey];
+      if (saved && containerRef.current) {
+        containerRef.current.scrollTop = saved;
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  }, [scrollKey, messages.length]);
+
+  const saveScrollPosition = useCallback(() => {
+    if (scrollPositions && scrollKey && containerRef.current) {
+      scrollPositions.current[scrollKey] = containerRef.current.scrollTop;
+    }
+  }, [scrollPositions, scrollKey]);
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
@@ -181,7 +198,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
       </div>
 
       {/* Messages area */}
-      <div className="flex-1 overflow-y-auto px-4 py-2">
+      <div ref={containerRef} onScroll={saveScrollPosition} className="flex-1 overflow-y-auto px-4 py-2">
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-gray-500">
             {isDM ? (

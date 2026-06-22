@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useBackend, backendPeersToFrontend } from './hooks/useBackend';
 import ServerSidebar from './components/ServerSidebar';
 import ChannelSidebar from './components/ChannelSidebar';
@@ -27,6 +27,7 @@ export default function App() {
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
   const [activityFeed, setActivityFeed] = useState<ActivityEntry[]>([]);
   const [transfers, setTransfers] = useState<TransferInfo[]>([]);
+  const scrollPositions = useRef<Record<string, number>>({});
 
   const addActivity = useCallback((type: ActivityEntry['type'], message: string, data?: Record<string, string>) => {
     setActivityFeed(prev => [...prev, { id: Date.now().toString(), type, message, timestamp: new Date(), data }]);
@@ -247,6 +248,8 @@ export default function App() {
           dmPartner={dmPartnerName}
           typingUsers={backend.typingUsers.filter(u => u !== username)}
           username={username}
+          scrollPositions={scrollPositions}
+          scrollKey={selectedDM || selectedChannel}
         />
         <FileTransferBar transfers={backend.transfers} />
       </div>
