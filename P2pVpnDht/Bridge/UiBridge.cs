@@ -286,6 +286,8 @@ public sealed class UiBridge : IDisposable
                 "get_network_health" => JsonSerializer.Serialize(GetNetworkHealth(), _jsonOptions),
                 "backup_network" => HandleBackupNetwork(),
                 "restore_network" => HandleRestoreNetwork(root),
+                "block_user" => HandleBlockUser(root),
+                "unblock_user" => HandleUnblockUser(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -1082,5 +1084,23 @@ public sealed class UiBridge : IDisposable
         {
             return JsonSerializer.Serialize(new { error = $"Restore failed: {ex.Message}" }, _jsonOptions);
         }
+    }
+
+    private string HandleBlockUser(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+        _node.ContactStore.GetOrCreateContact(nodeId, "");
+        _node.ContactStore.ToggleBlock(nodeId);
+        return JsonSerializer.Serialize(new { ok = true, blocked = _node.ContactStore.IsBlocked(nodeId) }, _jsonOptions);
+    }
+
+    private string HandleUnblockUser(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+        if (_node.ContactStore.IsBlocked(nodeId))
+            _node.ContactStore.ToggleBlock(nodeId);
+        return JsonSerializer.Serialize(new { ok = true, blocked = false }, _jsonOptions);
     }
 }
