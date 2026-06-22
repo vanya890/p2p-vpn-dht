@@ -91,7 +91,7 @@ public sealed class ChannelStore
         {
             if (_networkChannels.TryGetValue(networkName, out var channels))
             {
-                var ch = channels.FirstOrDefault(c => c.Id == channelId && !c.IsDefault);
+                var ch = channels.FirstOrDefault(c => (c.Id == channelId || c.Name.Equals(channelId, StringComparison.OrdinalIgnoreCase)) && !c.IsDefault);
                 if (ch != null)
                 {
                     channels.Remove(ch);
