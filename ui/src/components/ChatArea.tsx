@@ -12,6 +12,7 @@ interface ChatAreaProps {
   onInvite?: () => void;
   isDM?: boolean;
   dmPartner?: string;
+  typingUsers?: string[];
 }
 
 function formatTime(date: Date) {
@@ -34,7 +35,7 @@ function getInitial(name: string) {
   return name.charAt(0).toUpperCase();
 }
 
-export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner }: ChatAreaProps) {
+export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [] }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
@@ -197,7 +198,16 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
 
       {/* Typing indicator */}
       <div className="px-4 h-5 flex-shrink-0">
-        {/* Placeholder for typing indicator */}
+        {typingUsers.length > 0 && (
+          <span className="text-[11px] text-gray-400 italic">
+            {typingUsers.length === 1 ? `${typingUsers[0]} is typing` : `${typingUsers.length} people are typing`}
+            <span className="inline-flex w-4 ml-1">
+              <span className="animate-[typing_1.4s_infinite] [animation-delay:0s]">.</span>
+              <span className="animate-[typing_1.4s_infinite] [animation-delay:0.2s]">.</span>
+              <span className="animate-[typing_1.4s_infinite] [animation-delay:0.4s]">.</span>
+            </span>
+          </span>
+        )}
       </div>
 
       {/* Message input */}

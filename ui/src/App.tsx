@@ -223,6 +223,7 @@ export default function App() {
         onInvite={!selectedDM ? handleInvite : undefined}
         isDM={!!selectedDM}
         dmPartner={dmPartnerName}
+        typingUsers={backend.typingUsers.filter(u => u !== username)}
       />
 
       {/* Members panel */}

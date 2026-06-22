@@ -18,3 +18,8 @@
 ::-webkit-scrollbar-track { background: #2b2d31; }
 ::-webkit-scrollbar-thumb { background: #1a1b1e; border-radius: 4px; }
 ::-webkit-scrollbar-thumb:hover { background: #141517; }
+
+@keyframes typing {
+  0%, 60%, 100% { opacity: 0; }
+  30% { opacity: 1; }
+}
