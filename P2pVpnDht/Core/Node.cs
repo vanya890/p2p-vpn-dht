@@ -732,6 +732,7 @@ public sealed class Node : IAsyncDisposable
                 foreach (var (peer, peerKey, peerIp, conn) in newConnections)
                 {
                     _logger.LogInformation("New peer: {Peer} -> {Ip}", peer, peerIp);
+                    _contactStore.GetOrCreateContact(peerKey, peerIp);
                     OnPeerConnected?.Invoke(conn);
                 }
 
