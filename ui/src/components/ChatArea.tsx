@@ -97,6 +97,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<number | undefined>(undefined);
@@ -133,6 +134,16 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [editingMsg, messages]);
+
+  const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
+  const handleDragLeave = () => setIsDragging(false);
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    if (e.dataTransfer.files.length > 0 && onFileShare) {
+      onFileShare(e.dataTransfer.files[0]);
+    }
+  };
 
   const handleSend = () => {
     const trimmed = input.trim();
@@ -198,7 +209,13 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
       </div>
 
       {/* Messages area */}
-      <div ref={containerRef} onScroll={saveScrollPosition} className="flex-1 overflow-y-auto px-4 py-2">
+      <div ref={containerRef} onScroll={saveScrollPosition} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}
+        className="flex-1 overflow-y-auto px-4 py-2 relative">
+        {isDragging && (
+          <div className="absolute inset-0 bg-[#5865f2]/10 border-2 border-dashed border-[#5865f2] rounded-lg z-10 flex items-center justify-center pointer-events-none">
+            <div className="text-[#5865f2] text-sm font-medium">Drop file here to upload</div>
+          </div>
+        )}
         {messages.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-gray-500">
             {isDM ? (

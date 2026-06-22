@@ -1108,6 +1108,7 @@ public sealed class UiBridge : IDisposable
     private string HandleUpdateNetwork(JsonElement root)
     {
         var name = root.TryGetProperty("name", out var nEl) ? nEl.GetString() ?? "" : "";
+        var description = root.TryGetProperty("description", out var dEl) ? dEl.GetString() : null;
         var maxMembers = root.TryGetProperty("maxMembers", out var mEl) ? mEl.GetInt32() : 0;
         var encryption = root.TryGetProperty("enableEncryption", out var eEl) ? (bool?)eEl.GetBoolean() : null;
 
@@ -1116,10 +1117,9 @@ public sealed class UiBridge : IDisposable
             _node.NetworkStore.Add(name);
         }
 
-        var config = _node.Config;
-        if (maxMembers > 0 || encryption.HasValue)
+        if (description != null || maxMembers > 0 || encryption.HasValue)
         {
-            _logger.LogInformation("Network settings updated: maxMembers={Max}, encryption={Enc}", maxMembers, encryption);
+            _logger.LogInformation("Network settings updated: description={Desc}, maxMembers={Max}, encryption={Enc}", description, maxMembers, encryption);
         }
 
         return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
