@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign } from 'lucide-react';
+import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign, Smile } from 'lucide-react';
 import type { ChannelMessage } from '../types';
+import EmojiPicker from './EmojiPicker';
 
 interface ChatAreaProps {
   channelName: string;
@@ -93,6 +94,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
   const [editText, setEditText] = useState('');
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const typingTimerRef = useRef<number | undefined>(undefined);
@@ -304,6 +306,21 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
             placeholder={isDM ? `Message @${dmPartner}` : `Message #${channelName}`}
             className="flex-1 bg-transparent text-[15px] text-gray-100 placeholder-gray-500 outline-none py-2.5"
           />
+          <div className="relative">
+            <button
+              onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+              className="text-gray-400 hover:text-gray-200 mr-2 flex-shrink-0 transition-colors"
+              title="Emoji"
+            >
+              <Smile size={20} />
+            </button>
+            {showEmojiPicker && (
+              <EmojiPicker
+                onSelect={(emoji) => setInput(prev => prev + emoji)}
+                onClose={() => setShowEmojiPicker(false)}
+              />
+            )}
+          </div>
           <button
             onClick={handleSend}
             disabled={!input.trim()}
