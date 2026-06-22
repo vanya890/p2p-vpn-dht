@@ -9,6 +9,8 @@ export interface Peer {
   port?: number;
   status: PeerStatus;
   latency?: number;
+  jitter?: number;
+  packetLoss?: number;
   os?: string;
   lastSeen?: Date;
   isOwner?: boolean;

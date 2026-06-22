@@ -94,6 +94,16 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
           </span>
           <span className="absolute left-0 -top-7 bg-[#111214] text-[10px] text-gray-400 px-2 py-1 rounded border border-[#1f2023] whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity font-mono">
             {peer.virtualIp}
+            {peer.latency !== undefined && peer.latency > 0 && (
+              <span className="ml-2">
+                {peer.latency < 30 ? <span className="text-[#23a55a]">{peer.latency}ms</span> :
+                 peer.latency < 80 ? <span className="text-[#f0b232]">{peer.latency}ms</span> :
+                 <span className="text-[#ed4245]">{peer.latency}ms</span>}
+                {peer.packetLoss !== undefined && peer.packetLoss > 0 && (
+                  <span className="text-[#ed4245] ml-1">↓{peer.packetLoss}%</span>
+                )}
+              </span>
+            )}
           </span>
         </div>
       </div>

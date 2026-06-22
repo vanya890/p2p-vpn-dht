@@ -18,6 +18,9 @@ interface BackendPeer {
   endpoint: string;
   isAlive: boolean;
   connectedAt: string;
+  latencyMs: number;
+  jitterMs: number;
+  packetLoss: number;
 }
 
 interface BackendDhtNode {
@@ -409,6 +412,9 @@ export function backendPeersToFrontend(backendPeers: BackendPeer[]): Peer[] {
     name: p.nodeId.slice(0, 8),
     virtualIp: p.virtualIp,
     status: (p.isAlive ? 'connected' : 'disconnected') as 'connected' | 'disconnected',
+    latency: p.latencyMs || undefined,
+    jitter: p.jitterMs || undefined,
+    packetLoss: p.packetLoss || undefined,
     lastSeen: new Date(p.connectedAt)
   }));
 }

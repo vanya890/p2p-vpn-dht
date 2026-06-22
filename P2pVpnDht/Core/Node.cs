@@ -195,6 +195,7 @@ public sealed class Node : IAsyncDisposable
         _pexBroadcastTask = Task.Run(() => PexBroadcastLoopAsync(), _cts.Token);
         _ = Task.Run(() => ConnectionMaintenanceLoopAsync(), _cts.Token);
         _ = Task.Run(() => NetworkDiscoveryLoopAsync(), _cts.Token);
+        _ = Task.Run(() => QosMonitorLoopAsync(), _cts.Token);
 
         _logger.LogInformation("VPN Node started successfully");
     }
@@ -406,6 +407,7 @@ public sealed class Node : IAsyncDisposable
             case Constants.MsgHandshakeInit: await HandleHandshakeInitAsync(remote, payload); break;
             case Constants.MsgHandshakeResponse: await HandleHandshakeResponseAsync(remote, payload); break;
             case Constants.MsgNatPing: HandleNatPing(remote, payload); break;
+            case Constants.MsgNatPong: HandleNatPong(remote, payload); break;
             case Constants.MsgTyping: HandleTyping(remote, payload); break;
             case Constants.MsgEdit: HandleEdit(remote, payload); break;
             case Constants.MsgDelete: HandleDelete(remote, payload); break;
@@ -586,6 +588,16 @@ public sealed class Node : IAsyncDisposable
         });
     }
 
+    private void HandleNatPong(IPEndPoint remote, byte[] payload)
+    {
+        PeerConnection? conn = null;
+        lock (_connLock)
+        {
+            conn = _connections.Values.FirstOrDefault(c => c.Record.Endpoint.Equals(remote));
+        }
+        conn?.RecordPongReceived();
+    }
+
     private async Task DhtRefreshLoopAsync()
     {
         while (!_cts.IsCancellationRequested)
@@ -639,6 +651,39 @@ public sealed class Node : IAsyncDisposable
             {
                 _logger.LogDebug(ex, "Network discovery error");
                 try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
+            }
+        }
+    }
+
+    private async Task QosMonitorLoopAsync()
+    {
+        while (!_cts.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), _cts.Token);
+                PeerConnection[] peers;
+                lock (_connLock) { peers = _connections.Values.ToArray(); }
+                foreach (var conn in peers)
+                {
+                    if (!conn.IsAlive) continue;
+                    try
+                    {
+                        conn.RecordPingSent();
+                        var pingData = BitConverter.GetBytes(Environment.TickCount64);
+                        var packet = new byte[1 + pingData.Length];
+                        packet[0] = Constants.MsgNatPing;
+                        pingData.CopyTo(packet, 1);
+                        await _transport.SendAsync(conn.Record.Endpoint, packet, _cts.Token);
+                    }
+                    catch { }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "QoS monitor error");
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
             }
         }
     }

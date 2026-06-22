@@ -729,7 +729,10 @@ public sealed class UiBridge : IDisposable
         virtualIp = kv.Value.VirtualIp,
         endpoint = kv.Value.Record.Endpoint.ToString(),
         isAlive = kv.Value.IsAlive,
-        connectedAt = kv.Value.ConnectedAt
+        connectedAt = kv.Value.ConnectedAt,
+        latencyMs = kv.Value.LastLatencyMs,
+        jitterMs = kv.Value.JitterMs,
+        packetLoss = kv.Value.PacketLossPercent
     }).ToList();
 
     private object GetConfig() => new
