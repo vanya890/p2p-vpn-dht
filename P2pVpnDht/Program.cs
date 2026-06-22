@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Net.Sockets;
+using System.Windows.Forms;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,12 +37,11 @@ class Program
         });
         var logger = loggerFactory.CreateLogger<Node>();
 
-        var config = ParseArgs(args);
-        _node = new Node(config, logger);
-
         Application.ThreadException += (_, e) =>
         {
             logger.LogError(e.Exception, "GUI thread exception");
+            MessageBox.Show($"An error occurred:\n{e.Exception.Message}", Constants.AppName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         };
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
@@ -49,15 +50,25 @@ class Program
                 logger.LogCritical(ex, "Unhandled domain exception");
         };
 
-        // Start backend synchronously BEFORE showing the GUI window
-        // This ensures the HTTP/WebSocket listener is ready when WebView2 navigates
+        var config = ParseArgs(args);
+        _node = new Node(config, logger);
+
         try
         {
             _node.StartAsync(_cts.Token).GetAwaiter().GetResult();
         }
+        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            MessageBox.Show($"Port {config.UdpPort} is already in use.\n\nTry a different port: --port <number>",
+                $"{Constants.AppName} — Port Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _fileLogger?.Dispose();
+            return;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Node start failed");
+            MessageBox.Show($"Failed to start network node:\n{ex.Message}\n\nCheck logs for details.",
+                $"{Constants.AppName} — Startup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
 
         var bridgePort = Constants.DefaultUiBridgePort;
@@ -67,6 +78,22 @@ class Program
             _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
             _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
         }
+        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            logger.LogWarning("UI Bridge port {Port} busy, trying next port", bridgePort);
+            bridgePort++;
+            try
+            {
+                _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
+                _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception ex2)
+            {
+                logger.LogError(ex2, "UI Bridge failed on all ports");
+                MessageBox.Show($"Cannot start web interface.\n{ex2.Message}",
+                    $"{Constants.AppName} — Bridge Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "UI Bridge failed");
@@ -74,14 +101,12 @@ class Program
 
         PersistentConfig.Save(config);
 
-        // Launch main GUI window (WebView2 hosting React UI)
         var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
         guiForm.FormClosed += (_, _) => _cts.Cancel();
 
         _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
         _tray.OnExit += () => { guiForm.Close(); _cts.Cancel(); };
 
-        // Background status loop
         _ = Task.Run(async () =>
         {
             while (!_cts.IsCancellationRequested)
