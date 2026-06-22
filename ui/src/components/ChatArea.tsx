@@ -35,6 +35,22 @@ function getInitial(name: string) {
   return name.charAt(0).toUpperCase();
 }
 
+function renderTextWithLinks(text: string) {
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  return parts.map((part, i) => {
+    if (part.match(urlRegex)) {
+      return (
+        <a key={i} href={part} target="_blank" rel="noopener noreferrer"
+          className="text-[#00aff4] hover:underline break-all">
+          {part}
+        </a>
+      );
+    }
+    return <span key={i}>{part}</span>;
+  });
+}
+
 export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [] }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
@@ -168,7 +184,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
                     />
                   </div>
                 ) : (
-                  <p className="text-gray-200 text-[15px] break-words">{msg.text}</p>
+                  <p className="text-gray-200 text-[15px] break-words">{renderTextWithLinks(msg.text)}</p>
                 )}
               </div>
 
