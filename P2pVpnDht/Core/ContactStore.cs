@@ -7,6 +7,9 @@ public sealed class UserProfile
 {
     public string DisplayName { get; set; } = "User";
     public string AvatarColor { get; set; } = "#5865f2";
+    public string StatusText { get; set; } = "";
+    public string StatusEmoji { get; set; } = "";
+    public string UserStatus { get; set; } = "online";
     public string AvatarInitial => string.IsNullOrEmpty(DisplayName) ? "?" : DisplayName[..1].ToUpper();
     public string NodeId { get; init; } = "";
     public string VirtualIp { get; init; } = "";
@@ -48,7 +51,7 @@ public sealed class ContactStore
 
     public UserProfile MyProfile => _myProfile;
 
-    public void SetMyProfile(string nodeId, string displayName, string? avatarColor = null)
+    public void SetMyProfile(string nodeId, string displayName, string? avatarColor = null, string? statusText = null, string? statusEmoji = null)
     {
         lock (_lock)
         {
@@ -56,8 +59,20 @@ public sealed class ContactStore
             {
                 NodeId = nodeId,
                 DisplayName = displayName,
-                AvatarColor = avatarColor ?? _myProfile.AvatarColor
+                AvatarColor = avatarColor ?? _myProfile.AvatarColor,
+                StatusText = statusText ?? _myProfile.StatusText,
+                StatusEmoji = statusEmoji ?? _myProfile.StatusEmoji,
+                UserStatus = _myProfile.UserStatus
             };
+            Save();
+        }
+    }
+
+    public void SetUserStatus(string status)
+    {
+        lock (_lock)
+        {
+            _myProfile.UserStatus = status;
             Save();
         }
     }

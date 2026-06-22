@@ -582,6 +582,9 @@ public sealed class UiBridge : IDisposable
     {
         displayName = _node.ContactStore.MyProfile.DisplayName,
         avatarColor = _node.ContactStore.MyProfile.AvatarColor,
+        statusText = _node.ContactStore.MyProfile.StatusText,
+        statusEmoji = _node.ContactStore.MyProfile.StatusEmoji,
+        userStatus = _node.ContactStore.MyProfile.UserStatus,
         nodeId = _node.NodeIdHex,
         virtualIp = _node.VirtualIp,
         network = _node.Config.NetworkName,
@@ -599,16 +602,20 @@ public sealed class UiBridge : IDisposable
 
     private string HandleUpdateSettings(JsonElement root)
     {
-        if (root.TryGetProperty("displayName", out var dn))
-        {
-            var name = dn.GetString() ?? "User";
-            _node.ContactStore.SetMyProfile(_node.NodeIdHex, name);
-        }
-        if (root.TryGetProperty("avatarColor", out var ac))
-        {
-            var color = ac.GetString() ?? "#5865f2";
-            _node.ContactStore.SetMyProfile(_node.NodeIdHex, _node.ContactStore.MyProfile.DisplayName, color);
-        }
+        var name = root.TryGetProperty("displayName", out var dn) ? dn.GetString() : null;
+        var color = root.TryGetProperty("avatarColor", out var ac) ? ac.GetString() : null;
+        var statusText = root.TryGetProperty("statusText", out var st) ? st.GetString() : null;
+        var statusEmoji = root.TryGetProperty("statusEmoji", out var se) ? se.GetString() : null;
+        var userStatus = root.TryGetProperty("userStatus", out var us) ? us.GetString() : null;
+
+        if (name != null || color != null || statusText != null || statusEmoji != null)
+            _node.ContactStore.SetMyProfile(_node.NodeIdHex,
+                name ?? _node.ContactStore.MyProfile.DisplayName,
+                color, statusText, statusEmoji);
+
+        if (userStatus != null)
+            _node.ContactStore.SetUserStatus(userStatus);
+
         return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
