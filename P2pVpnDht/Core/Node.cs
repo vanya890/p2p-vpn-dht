@@ -781,11 +781,32 @@ public sealed class Node : IAsyncDisposable
 
     private async Task TryInitHandshake(NodeRecord peer)
     {
+        var peerKey = Convert.ToHexString(peer.NodeId);
+        PeerConnection? conn = null;
+        lock (_connLock) { _connections.TryGetValue(peerKey, out conn); }
+        if (conn == null) return;
+
+        if (conn.HandshakeRetries >= conn.MaxHandshakeRetries)
+        {
+            _logger.LogDebug("Max handshake retries reached for {Peer}", peerKey[..8]);
+            return;
+        }
+
         try
         {
             await InitiateHandshakeAsync(peer.Endpoint, peer.NodeId, _cts.Token);
+            conn.HandshakeRetries = 0;
         }
-        catch { }
+        catch
+        {
+            conn.HandshakeRetries++;
+            var delay = Math.Min(1000 * (int)Math.Pow(2, conn.HandshakeRetries - 1), 30000);
+            _logger.LogDebug("Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
+                conn.HandshakeRetries, conn.MaxHandshakeRetries, peerKey[..8], delay);
+            try { await Task.Delay(delay, _cts.Token); } catch { }
+            if (conn.HandshakeRetries < conn.MaxHandshakeRetries)
+                _ = Task.Run(() => TryInitHandshake(peer), _cts.Token);
+        }
     }
 
     private static string? ExtractDestIp(byte[] packet)

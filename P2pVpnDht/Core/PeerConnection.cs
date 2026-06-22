@@ -24,6 +24,8 @@ public sealed class PeerConnection : IDisposable
     public long LastLatencyMs { get; private set; }
     public double JitterMs { get; private set; }
     public double PacketLossPercent { get; private set; }
+    public int HandshakeRetries { get; set; }
+    public int MaxHandshakeRetries { get; set; } = 5;
 
     public PeerConnection(Dht.NodeRecord record, string virtualIp)
     {
