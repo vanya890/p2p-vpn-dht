@@ -37,19 +37,55 @@ function getInitial(name: string) {
 }
 
 function renderTextWithLinks(text: string) {
-  const urlRegex = /(https?:\/\/[^\s]+)/g;
-  const parts = text.split(urlRegex);
+  // Handle code blocks first
+  const codeBlockRegex = /```([\s\S]*?)```/g;
+  const parts = text.split(codeBlockRegex);
+
   return parts.map((part, i) => {
-    if (part.match(urlRegex)) {
+    if (i % 2 === 1) {
+      // Code block
       return (
-        <a key={i} href={part} target="_blank" rel="noopener noreferrer"
-          className="text-[#00aff4] hover:underline break-all">
-          {part}
-        </a>
+        <pre key={i} className="bg-[#1e1f22] border border-[#1f2023] rounded p-3 my-1 text-[13px] font-mono text-gray-300 overflow-x-auto">
+          <code>{part.trim()}</code>
+        </pre>
       );
     }
-    return <span key={i}>{part}</span>;
+    return <span key={i}>{renderInlineFormatting(part)}</span>;
   });
+}
+
+function renderInlineFormatting(text: string) {
+  const regex = /(\*\*(.+?)\*\*)|(`(.+?)`)|(\*(.+?)\*)|(__(.+?)__)|(https?:\/\/[^\s]+)/g;
+  const parts = [];
+  let lastIndex = 0;
+  let match;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(text.slice(lastIndex, match.index));
+    }
+    if (match[2]) {
+      parts.push(<strong key={match.index} className="font-bold">{match[2]}</strong>);
+    } else if (match[4]) {
+      parts.push(<code key={match.index} className="bg-[#1e1f22] px-1 py-0.5 rounded text-[13px] font-mono text-[#e9a040]">{match[4]}</code>);
+    } else if (match[6]) {
+      parts.push(<em key={match.index} className="italic">{match[6]}</em>);
+    } else if (match[8]) {
+      parts.push(<strong key={match.index} className="font-bold">{match[8]}</strong>);
+    } else if (match[9]) {
+      parts.push(
+        <a key={match.index} href={match[9]} target="_blank" rel="noopener noreferrer"
+          className="text-[#00aff4] hover:underline break-all">{match[9]}</a>
+      );
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    parts.push(text.slice(lastIndex));
+  }
+
+  return parts.length > 0 ? parts : text;
 }
 
 export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '' }: ChatAreaProps) {
