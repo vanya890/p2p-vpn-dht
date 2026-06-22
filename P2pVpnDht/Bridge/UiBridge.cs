@@ -282,6 +282,7 @@ public sealed class UiBridge : IDisposable
                 "pin_message" => HandlePinMessage(root),
                 "unpin_message" => HandleUnpinMessage(root),
                 "get_pinned" => HandleGetPinned(root),
+                "get_transfers" => HandleGetTransfers(),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -970,5 +971,16 @@ public sealed class UiBridge : IDisposable
         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
         var messages = _node.ChannelStore.GetPinnedMessages(channelId);
         return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, Reactions = m.Reactions }) }, _jsonOptions);
+    }
+
+    private string HandleGetTransfers()
+    {
+        if (_node.FileShare == null)
+            return JsonSerializer.Serialize(new { transfers = Array.Empty<object>() }, _jsonOptions);
+        var transfers = _node.FileShare.ActiveTransfers.Select(t => new
+        {
+            t.Id, t.FileName, t.FileSize, t.BytesTransferred, t.Progress, Status = t.Status.ToString(), t.TargetIp
+        }).ToList();
+        return JsonSerializer.Serialize(new { transfers }, _jsonOptions);
     }
 }
