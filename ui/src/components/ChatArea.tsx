@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
-import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign, Smile } from 'lucide-react';
+import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign, Smile, Pin, Copy, Reply } from 'lucide-react';
 import type { ChannelMessage } from '../types';
 import EmojiPicker from './EmojiPicker';
 
@@ -242,20 +242,29 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
               </div>
 
               {/* Hover actions */}
-              {hoveredMsg === msg.id && isOwn && !isEditing && (
+              {hoveredMsg === msg.id && !isEditing && (
                 <div className="absolute right-2 -top-3 flex items-center gap-0.5 bg-[#2b2d31] border border-[#1f2023] rounded-lg shadow-lg px-1 py-0.5">
-                  <button
-                    onClick={() => { setEditingMsg(msg.id); setEditText(msg.text); }}
+                  <button onClick={() => navigator.clipboard.writeText(msg.text)}
                     className="p-1 rounded hover:bg-[#35373c] text-gray-400 hover:text-gray-200 transition-colors"
-                    title="Edit"
-                  >
-                    <Edit2 size={14} />
+                    title="Copy text">
+                    <Copy size={14} />
                   </button>
-                  <button
-                    className="p-1 rounded hover:bg-red-500/10 text-gray-400 hover:text-red-400 transition-colors"
-                    title="Delete"
-                  >
-                    <Trash2 size={14} />
+                  {isOwn && (
+                    <button onClick={() => { setEditingMsg(msg.id); setEditText(msg.text); }}
+                      className="p-1 rounded hover:bg-[#35373c] text-gray-400 hover:text-gray-200 transition-colors"
+                      title="Edit">
+                      <Edit2 size={14} />
+                    </button>
+                  )}
+                  {isOwn && (
+                    <button className="p-1 rounded hover:bg-red-500/10 text-gray-400 hover:text-red-400 transition-colors"
+                      title="Delete">
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                  <button className="p-1 rounded hover:bg-[#35373c] text-gray-400 hover:text-gray-200 transition-colors"
+                    title="Pin">
+                    <Pin size={14} />
                   </button>
                 </div>
               )}
