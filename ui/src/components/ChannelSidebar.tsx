@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, X, Users, MessageCircle } from 'lucide-react';
+import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, VolumeX, Mic, MicOff, X, Users, MessageCircle } from 'lucide-react';
 import type { Channel, DMConversation } from '../types';
 
 interface ChannelSidebarProps {
@@ -149,7 +149,7 @@ export default function ChannelSidebar({
           ))}
         </div>
 
-        {/* Voice Channel placeholder */}
+        {/* Voice Channel */}
         <div className="mb-1 mt-2">
           <div className="flex items-center gap-0.5 px-0.5 mb-1">
             <ChevronDown size={10} className="text-gray-500" />
@@ -165,11 +165,17 @@ export default function ChannelSidebar({
               document.body.appendChild(toast);
               setTimeout(() => toast.remove(), 2000);
             }}
-            className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded text-left text-gray-400 hover:bg-[#35373c] hover:text-gray-200 transition-colors"
+            className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded text-left text-gray-400 hover:bg-[#35373c] hover:text-gray-200 transition-colors group"
           >
-            <Volume2 size={16} className="text-gray-500" />
+            <Volume2 size={16} className="text-gray-500 group-hover:text-[#23a55a]" />
             <span className="text-[15px]">General</span>
           </button>
+          {/* Mute/Speaker controls placeholder */}
+          <div className="flex items-center gap-2 px-2 py-1.5 text-gray-500 opacity-40">
+            <MicOff size={12} />
+            <VolumeX size={12} />
+            <span className="text-[10px]">Muted</span>
+          </div>
         </div>
 
         {/* Create channel */}
