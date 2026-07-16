@@ -399,7 +399,10 @@ public sealed class Node : IAsyncDisposable
 
         switch (type)
         {
-            case Constants.MsgDht: await _dht.HandleMessageAsync(remote, payload); break;
+            case Constants.MsgDht:
+                await _dht.HandleMessageAsync(remote, payload);
+                UpdateConnectionNodeIds(remote);
+                break;
             case Constants.MsgPex: await _pex.HandleMessageAsync(remote, payload); break;
             case Constants.MsgVpnData: await HandleVpnDataAsync(remote, payload); break;
             case Constants.MsgChat: _chatService?.HandleMessage(data); break;
@@ -670,6 +673,40 @@ public sealed class Node : IAsyncDisposable
         }
     }
 
+    private void UpdateConnectionNodeIds(IPEndPoint remote)
+    {
+        var dhtRecord = _dht.GetKnownPeers().FirstOrDefault(p =>
+            p.Endpoint.Equals(remote) && p.NodeId.Any(b => b != 0));
+        if (dhtRecord == null) return;
+
+        lock (_connLock)
+        {
+            // Find connection with matching endpoint but wrong NodeId
+            var conn = _connections.Values.FirstOrDefault(c =>
+                c.Record.Endpoint.Equals(remote) && c.Record.NodeId.All(b => b == 0));
+            if (conn != null)
+            {
+                var newRecord = conn.Record.WithNodeId(dhtRecord.NodeId);
+                var oldKey = Convert.ToHexString(conn.Record.NodeId);
+                var newKey = Convert.ToHexString(dhtRecord.NodeId);
+
+                // Re-key the connection dictionary
+                _connections.Remove(oldKey);
+                _connections[newKey] = conn;
+                _cipherSessions.Remove(oldKey);
+                _endpointToSession.Remove(oldKey);
+
+                // Create a new PeerConnection with updated record
+                var updatedConn = new PeerConnection(newRecord, conn.VirtualIp);
+                updatedConn.LastActivity = conn.LastActivity;
+                _connections[newKey] = updatedConn;
+                _ipToNodeId[conn.VirtualIp] = newKey;
+
+                _logger.LogInformation("Updated connection NodeId: {Old} -> {New}", oldKey[..8], newKey[..8]);
+            }
+        }
+    }
+
     private async Task QosMonitorLoopAsync()
     {
         while (!_cts.IsCancellationRequested)
@@ -711,20 +748,33 @@ public sealed class Node : IAsyncDisposable
             {
                 await Task.Delay(TimeSpan.FromSeconds(Constants.ConnectionMaintenanceIntervalSec), _cts.Token);
 
-                var peers = _dht.GetKnownPeers();
+                var peers = _dht.GetKnownPeers().Where(p => p.NodeId.Any(b => b != 0)).ToList();
 
                 var newConnections = new List<(NodeRecord Peer, string PeerKey, string PeerIp, PeerConnection Conn)>();
                 lock (_connLock)
                 {
+                    var currentCount = _connections.Count;
+                    var maxPeers = _config.MaxPeers;
+                    var seenNodeIds = new HashSet<string>(_connections.Keys);
+                    var seenIps = new HashSet<string>(
+                        _connections.Values.Select(c => c.Record.Endpoint.Address.ToString()));
                     foreach (var peer in peers)
                     {
+                        if (currentCount >= maxPeers) break;
                         var peerKey = Convert.ToHexString(peer.NodeId);
-                        if (_connections.ContainsKey(peerKey)) continue;
+                        if (seenNodeIds.Contains(peerKey)) continue;
+
+                        // Skip duplicate IPs (same peer via different ports/interfaces)
+                        var peerIpStr = peer.Endpoint.Address.ToString();
+                        if (seenIps.Contains(peerIpStr)) continue;
 
                         var peerIp = _ipPool.AssignIp(peer.NodeId);
                         var conn = new PeerConnection(peer, peerIp);
                         _connections[peerKey] = conn;
                         _ipToNodeId[peerIp] = peerKey;
+                        seenNodeIds.Add(peerKey);
+                        seenIps.Add(peerIpStr);
+                        currentCount++;
                         newConnections.Add((peer, peerKey, peerIp, conn));
                     }
                 }

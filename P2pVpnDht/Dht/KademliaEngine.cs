@@ -41,6 +41,7 @@ public sealed class KademliaEngine
 
     public async Task BootstrapAsync(IPEndPoint bootstrap, CancellationToken ct)
     {
+        // Store with zero NodeId for DHT routing — will be updated when real NodeId arrives
         var record = new NodeRecord { NodeId = new byte[32], Endpoint = bootstrap };
         _table.AddOrUpdate(record);
 
@@ -82,7 +83,12 @@ public sealed class KademliaEngine
         var senderNodeId = payload[17..49];
 
         var record = new NodeRecord { NodeId = senderNodeId.ToArray(), Endpoint = remote };
-        _table.AddOrUpdate(record);
+
+        // Always update/add — DHT uses endpoint-based bucket, so same endpoint = same slot
+        if (record.NodeId.Any(b => b != 0))
+        {
+            _table.AddOrUpdate(record);
+        }
 
         switch (msgType)
         {
