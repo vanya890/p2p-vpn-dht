@@ -78,6 +78,7 @@ public sealed class DataProviders
     public object GetSettings() => new
     {
         displayName = _node.ContactStore.MyProfile.DisplayName,
+        username = _node.ContactStore.MyProfile.DisplayName,
         avatarColor = _node.ContactStore.MyProfile.AvatarColor,
         statusText = _node.ContactStore.MyProfile.StatusText,
         statusEmoji = _node.ContactStore.MyProfile.StatusEmoji,

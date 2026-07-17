@@ -77,6 +77,7 @@ class Program
         {
             _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
             _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
+            _node!.BroadcastEvent = (eventType, data) => _bridge.BroadcastEventAsync(eventType, data);
         }
         catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {

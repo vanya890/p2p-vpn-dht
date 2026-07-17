@@ -213,11 +213,12 @@ public sealed class ActionHandlers
 
     public string HandleGetMessages(JsonElement root)
     {
-        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
+        var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() : null;
+        if (channelId == null) channelId = root.TryGetProperty("channel", out var chEl) ? chEl.GetString() ?? "general" : "general";
         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
         var messages = _node.ChannelStore.GetMessages(channelId, limit);
         _node.ChannelStore.MarkAsRead(channelId);
-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, m.IsEdited, m.IsPinned, m.ReplyToId, Reactions = m.Reactions }) }, _jsonOptions);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, m.IsEdited, m.IsPinned, m.ReplyToId, Reactions = m.Reactions }) }, _jsonOptions);
     }
 
     public string HandleSendMessage(JsonElement root)
@@ -338,6 +339,7 @@ public sealed class ActionHandlers
     public string HandleUpdateSettings(JsonElement root)
     {
         var name = root.TryGetProperty("displayName", out var dn) ? dn.GetString() : null;
+        if (name == null) name = root.TryGetProperty("username", out var un) ? un.GetString() : null;
         var color = root.TryGetProperty("avatarColor", out var ac) ? ac.GetString() : null;
         var statusText = root.TryGetProperty("statusText", out var st) ? st.GetString() : null;
         var statusEmoji = root.TryGetProperty("statusEmoji", out var se) ? se.GetString() : null;
@@ -356,7 +358,8 @@ public sealed class ActionHandlers
 
     public string HandleSendDm(JsonElement root)
     {
-        var targetIp = root.TryGetProperty("targetIp", out var tEl) ? tEl.GetString() ?? "" : "";
+        var targetIp = root.TryGetProperty("targetIp", out var tEl) ? tEl.GetString() : null;
+        if (targetIp == null) targetIp = root.TryGetProperty("peerId", out var pEl) ? pEl.GetString() ?? "" : "";
         var text = root.TryGetProperty("text", out var tEl2) ? tEl2.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(targetIp) || string.IsNullOrEmpty(text))
             return JsonSerializer.Serialize(new { error = "targetIp and text required" }, _jsonOptions);
@@ -385,20 +388,22 @@ public sealed class ActionHandlers
             _ = _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet);
         }
 
-        _ = _broadcastEventAsync("dm_received", new { dm.Id, dm.SenderIp, dm.SenderName, dm.ReceiverIp, dm.Text, dm.Timestamp });
+        _ = _broadcastEventAsync("dm_message", new { dm.Id, dm.SenderIp, dm.SenderName, dm.ReceiverIp, dm.Text, dm.Timestamp });
         return JsonSerializer.Serialize(new { ok = true, dm.Id }, _jsonOptions);
     }
 
     public string HandleGetDm(JsonElement root)
     {
-        var otherIp = root.TryGetProperty("otherIp", out var oEl) ? oEl.GetString() ?? "" : "";
+        var otherIp = root.TryGetProperty("otherIp", out var oEl) ? oEl.GetString() : null;
+        if (otherIp == null) otherIp = root.TryGetProperty("peerId", out var pEl) ? pEl.GetString() ?? "" : "";
         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
         if (string.IsNullOrEmpty(otherIp))
             return JsonSerializer.Serialize(new { error = "otherIp required" }, _jsonOptions);
 
         var messages = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit);
         _node.ChannelStore.MarkDmAsRead(otherIp);
-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.SenderIp, m.SenderNodeId, m.SenderName, m.ReceiverIp, m.Text, m.Timestamp }) }, _jsonOptions);
+        var dmChannel = $"dm-{otherIp}";
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = dmChannel, sender = m.SenderIp, senderName = m.SenderName, text = m.Text, timestamp = m.Timestamp, isDM = true }) }, _jsonOptions);
     }
 
     public string HandleInviteChannel(JsonElement root)
@@ -523,7 +528,7 @@ public sealed class ActionHandlers
             return JsonSerializer.Serialize(new { messages = Array.Empty<object>() }, _jsonOptions);
 
         var messages = _node.ChannelStore.SearchMessages(_node.Config.NetworkName, query, limit);
-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
     }
 
     public string HandleAddReaction(JsonElement root)
@@ -574,7 +579,7 @@ public sealed class ActionHandlers
     {
         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "general" : "general";
         var messages = _node.ChannelStore.GetPinnedMessages(channelId);
-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, Reactions = m.Reactions }) }, _jsonOptions);
+        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, Reactions = m.Reactions }) }, _jsonOptions);
     }
 
     public string HandleGetTransfers()
@@ -692,5 +697,49 @@ public sealed class ActionHandlers
         }
 
         return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
+    }
+
+    public string HandleGetContacts(JsonElement root)
+    {
+        var contacts = _node.ContactStore.GetContacts()
+            .Select(c => new
+            {
+                nodeId = c.NodeId,
+                virtualIp = c.VirtualIp,
+                displayName = c.DisplayName,
+                avatarColor = c.AvatarColor,
+                isFriend = c.IsFriend,
+                isBlocked = c.IsBlocked,
+                lastSeen = c.LastSeen
+            }).ToList();
+        return JsonSerializer.Serialize(new { contacts }, _jsonOptions);
+    }
+
+    public string HandleAddFriend(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        var virtualIp = root.TryGetProperty("virtualIp", out var vEl) ? vEl.GetString() ?? "" : "";
+        var displayName = root.TryGetProperty("displayName", out var dEl) ? dEl.GetString() : null;
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+
+        var contact = _node.ContactStore.GetOrCreateContact(nodeId, virtualIp, displayName);
+        if (!contact.IsFriend)
+            _node.ContactStore.ToggleFriend(nodeId);
+
+        _ = _broadcastEventAsync("friend_added", new { peerId = nodeId, peerName = contact.DisplayName, virtualIp = contact.VirtualIp });
+        return JsonSerializer.Serialize(new { ok = true, nodeId }, _jsonOptions);
+    }
+
+    public string HandleRemoveFriend(JsonElement root)
+    {
+        var nodeId = root.TryGetProperty("nodeId", out var nEl) ? nEl.GetString() ?? "" : "";
+        if (string.IsNullOrEmpty(nodeId)) return _staticJsonCache["name_required"];
+
+        var contact = _node.ContactStore.GetOrCreateContact(nodeId, "");
+        if (contact.IsFriend)
+            _node.ContactStore.ToggleFriend(nodeId);
+
+        _ = _broadcastEventAsync("friend_removed", new { peerId = nodeId });
+        return JsonSerializer.Serialize(new { ok = true, nodeId }, _jsonOptions);
     }
 }

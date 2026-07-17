@@ -276,6 +276,9 @@ public sealed class UiBridge : IDisposable
                 "block_user" => _actionHandlers.HandleBlockUser(root),
                 "unblock_user" => _actionHandlers.HandleUnblockUser(root),
                 "update_network" => _actionHandlers.HandleUpdateNetwork(root),
+                "get_contacts" => _actionHandlers.HandleGetContacts(root),
+                "add_friend" => _actionHandlers.HandleAddFriend(root),
+                "remove_friend" => _actionHandlers.HandleRemoveFriend(root),
                 _ => JsonSerializer.Serialize(new { error = $"unknown action: {action}" }, _jsonOptions)
             };
         }
@@ -290,7 +293,7 @@ public sealed class UiBridge : IDisposable
         _ = BroadcastEventAsync("stats_update", _dataProviders.GetStats());
     }
 
-    private ValueTask BroadcastEventAsync(string eventType, object data)
+    public ValueTask BroadcastEventAsync(string eventType, object data)
     {
         var json = JsonSerializer.Serialize(new
         {

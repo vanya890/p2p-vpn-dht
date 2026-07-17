@@ -111,7 +111,7 @@ export function useBackend() {
         sendAction('get_channels');
         sendAction('get_settings');
         sendAction('get_dm_conversations');
-        sendAction('get_friends');
+        sendAction('get_contacts');
         sendAction('get_dht_detail');
         sendAction('get_invite_code');
       };
@@ -204,9 +204,23 @@ export function useBackend() {
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
             setStatus(data);
           } else if (data.dmConversations !== undefined && Array.isArray(data.dmConversations)) {
-            setDmConversations(data.dmConversations);
+            setDmConversations(data.dmConversations.map((c: { ip: string; name?: string; peerName?: string; unreadCount?: number }) => ({
+              peerId: c.ip,
+              peerName: c.peerName || c.name || c.ip,
+              virtualIp: c.ip,
+              lastMessage: '',
+              lastTimestamp: new Date(),
+              unreadCount: c.unreadCount || 0,
+            })));
           } else if (data.friends !== undefined && Array.isArray(data.friends)) {
             setFriends(data.friends);
+          } else if (data.contacts !== undefined && Array.isArray(data.contacts)) {
+            setFriends(data.contacts.map((c: { nodeId: string; displayName?: string; virtualIp?: string; isFriend?: boolean }) => ({
+              peerId: c.nodeId,
+              peerName: c.displayName || c.nodeId.slice(0, 8),
+              virtualIp: c.virtualIp || '',
+              addedAt: new Date(),
+            })).filter((f: { peerId: string }) => f.peerId));
           } else if (data.dhtDetail !== undefined) {
             setDhtDetail(data.dhtDetail);
           } else if (data.code !== undefined && data.network !== undefined && data.endpoint !== undefined) {
@@ -352,17 +366,17 @@ export function useBackend() {
   }, [sendAction]);
 
   const addFriend = useCallback((peerId: string) => {
-    sendAction('add_friend', { peerId });
+    sendAction('add_friend', { nodeId: peerId });
     addLog('info', `Added friend: ${peerId}`, 'SOCIAL');
   }, [sendAction, addLog]);
 
   const removeFriend = useCallback((peerId: string) => {
-    sendAction('remove_friend', { peerId });
+    sendAction('remove_friend', { nodeId: peerId });
     addLog('info', `Removed friend: ${peerId}`, 'SOCIAL');
   }, [sendAction, addLog]);
 
   const getFriends = useCallback(() => {
-    sendAction('get_friends');
+    sendAction('get_contacts');
   }, [sendAction]);
 
   const generateInvite = useCallback(() => {

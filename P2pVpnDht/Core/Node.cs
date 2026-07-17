@@ -80,6 +80,12 @@ public sealed class Node : IAsyncDisposable
     public event Action<PeerConnection>? OnPeerConnected;
     public event Action<string>? OnPeerDisconnected;
 
+    /// <summary>
+    /// Optional hook used by the UI bridge to push server-side events (e.g. channel_message)
+    /// to connected WebSocket clients. Set by UiBridge after construction.
+    /// </summary>
+    public Func<string, object, ValueTask>? BroadcastEvent { get; set; }
+
     public Node(Config config, ILogger<Node> logger)
     {
         _config = config;
@@ -187,7 +193,15 @@ public sealed class Node : IAsyncDisposable
         }, ct);
 
         if (_config.EnableChat)
+        {
             _chatService = new Features.ChatService(this, _logger);
+            _chatService.OnMessageReceived += OnChatMessageReceived;
+            _chatService.OnTypingReceived += (senderKey, text) =>
+            {
+                var ip = senderKey;
+                _ = BroadcastEvent?.Invoke("typing", new { ip, name = _contactStore.GetDisplayName("", ip), channelId = text });
+            };
+        }
         if (_config.EnableFileSharing)
             _fileService = new Features.FileShareService(this, _logger);
 
@@ -198,6 +212,44 @@ public sealed class Node : IAsyncDisposable
         _ = Task.Run(() => QosMonitorLoopAsync(), _cts.Token);
 
         _logger.LogInformation("VPN Node started successfully");
+    }
+
+    private void OnChatMessageReceived(Features.ChatMessage msg)
+    {
+        // Channel messages are broadcast in the form "[channelId] text".
+        // Re-broadcast them to the UI as channel_message events so remote
+        // messages appear in the correct channel.
+        const string prefix = "[";
+        if (msg.Text.StartsWith(prefix) && msg.Text.Length > 1)
+        {
+            var closeIdx = msg.Text.IndexOf(']');
+            if (closeIdx > 1)
+            {
+                var channelId = msg.Text[1..closeIdx];
+                var body = closeIdx + 1 < msg.Text.Length ? msg.Text[(closeIdx + 1)..].TrimStart() : "";
+                var senderDisplayName = _contactStore.GetDisplayName("", msg.SenderIp);
+                _ = BroadcastEvent?.Invoke("channel_message", new
+                {
+                    id = Guid.NewGuid().ToString("N")[..8],
+                    channel = channelId,
+                    sender = msg.SenderIp,
+                    senderName = senderDisplayName,
+                    text = body,
+                    timestamp = msg.Timestamp
+                });
+                return;
+            }
+        }
+
+        // Plain chat message (no channel prefix) — surface as a generic chat event.
+        var plainSenderName = _contactStore.GetDisplayName("", msg.SenderIp);
+        _ = BroadcastEvent?.Invoke("chat_message", new
+        {
+            sender = msg.SenderIp,
+            senderName = plainSenderName,
+            text = msg.Text,
+            timestamp = msg.Timestamp
+        });
     }
 
     public async Task StopAsync()

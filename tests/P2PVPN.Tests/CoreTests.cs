@@ -1,9 +1,15 @@
+using System.Buffers.Binary;
+using System.IO;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using P2pVpnDht.Core;
 using P2pVpnDht.Crypto;
 using P2pVpnDht.Dht;
+using P2pVpnDht.Features;
 using P2pVpnDht.Tun;
 
 namespace P2pVpnDht.Tests;
@@ -552,5 +558,71 @@ public class IpPoolThreadSafetyTests
             var ip = pool.AssignIp(nodeIds[i]);
             Assert.Equal(ips[i], ip);
         });
+    }
+}
+
+public class FileSharingOutOfOrderTests
+{
+    [Fact]
+    public void FileSharing_OutOfOrderChunks()
+    {
+        // Проверяем, что FileShareService корректно собирает файл из чанков,
+        // пришедших в произвольном порядке, записывая каждый по своему смещению.
+        var logger = NullLogger<Node>.Instance;
+        var sharedDir = Path.Combine(Path.GetTempPath(), "p2pvpn_test_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var node = new Node(new Config { NetworkName = "fileshare-test", UdpPort = 0 }, logger);
+            var service = new FileShareService(node, logger, sharedDir);
+
+            const int chunkCount = 8;
+            var original = new byte[chunkCount * Constants.FileChunkSize];
+            using (var rng = RandomNumberGenerator.Create())
+                rng.GetBytes(original);
+
+            var senderIp = "10.0.0.99";
+            var fileName = "outoforder.bin";
+
+            // Объявление файла
+            var nameBytes = Encoding.UTF8.GetBytes(fileName);
+            var hashBytes = Encoding.UTF8.GetBytes("deadbeef");
+            var announce = new byte[1 + 2 + 8 + 2 + nameBytes.Length + hashBytes.Length];
+            announce[0] = Constants.MsgFileAnnounce;
+            BinaryPrimitives.WriteUInt16BigEndian(announce.AsSpan(1), 0x0001);
+            BinaryPrimitives.WriteInt64BigEndian(announce.AsSpan(3), original.Length);
+            BinaryPrimitives.WriteUInt16BigEndian(announce.AsSpan(11), (ushort)nameBytes.Length);
+            nameBytes.CopyTo(announce, 13);
+            hashBytes.CopyTo(announce, 13 + nameBytes.Length);
+            service.HandleMessage(announce, senderIp);
+
+            // Отправляем чанки в обратном порядке
+            for (int i = chunkCount - 1; i >= 0; i--)
+            {
+                var chunk = new byte[5 + Constants.FileChunkSize];
+                chunk[0] = Constants.MsgFileChunk;
+                BinaryPrimitives.WriteInt32BigEndian(chunk.AsSpan(1), i);
+                Array.Copy(original, i * Constants.FileChunkSize, chunk, 5, Constants.FileChunkSize);
+                service.HandleMessage(chunk, senderIp);
+            }
+
+            // Сигнал завершения
+            var done = new byte[5];
+            done[0] = Constants.MsgFileDone;
+            BinaryPrimitives.WriteInt32BigEndian(done.AsSpan(1), chunkCount);
+            service.HandleMessage(done, senderIp);
+
+            // Файл должен быть перемещён в общую директорию
+            var destPath = Path.Combine(sharedDir, fileName);
+            Assert.True(File.Exists(destPath), "Reconstructed file should exist");
+
+            var reconstructed = File.ReadAllBytes(destPath);
+            Assert.Equal(original.Length, reconstructed.Length);
+            Assert.Equal(original, reconstructed);
+        }
+        finally
+        {
+            if (Directory.Exists(sharedDir))
+                Directory.Delete(sharedDir, true);
+        }
     }
 }

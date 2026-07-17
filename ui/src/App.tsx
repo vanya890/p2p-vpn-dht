@@ -286,7 +286,7 @@ export default function App() {
         onPing={backend.pingPeer}
         onSendDm={(peerId) => {
           const peer = peers.find(p => p.id === peerId);
-          if (peer) handleSelectDM(peerId, peer.name);
+          if (peer) handleSelectDM(peer.virtualIp, peer.name);
         }}
         onSendFile={(peerId) => {
           if (backend.connected) {
