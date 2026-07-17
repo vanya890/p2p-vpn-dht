@@ -435,3 +435,122 @@ public class PeerConnectionTests
         Assert.Equal(DateTime.UtcNow.Date, conn.ConnectedAt.Date);
     }
 }
+
+public class CipherSessionSlidingWindowTests
+{
+    [Fact]
+    public void Decrypt_AllowsOutOfOrder()
+    {
+        var key1 = new byte[32];
+        var key2 = new byte[32];
+        RandomNumberGenerator.Fill(key1);
+        RandomNumberGenerator.Fill(key2);
+
+        var sender = new CipherSession(key1, key2);
+        var receiver = new CipherSession(key2, key1);
+
+        // Шифруем 4 пакета (seq 0, 1, 2, 3)
+        var enc0 = sender.Encrypt(new byte[] { 0 });
+        var enc1 = sender.Encrypt(new byte[] { 1 });
+        var enc2 = sender.Encrypt(new byte[] { 2 });
+        var enc3 = sender.Encrypt(new byte[] { 3 });
+
+        // Принимаем в обратном порядке: 3, 1, 0, 2
+        var dec3 = receiver.Decrypt(enc3);
+        Assert.Equal(new byte[] { 3 }, dec3);
+
+        var dec1 = receiver.Decrypt(enc1);
+        Assert.Equal(new byte[] { 1 }, dec1);
+
+        var dec0 = receiver.Decrypt(enc0);
+        Assert.Equal(new byte[] { 0 }, dec0);
+
+        var dec2 = receiver.Decrypt(enc2);
+        Assert.Equal(new byte[] { 2 }, dec2);
+    }
+
+    [Fact]
+    public void Decrypt_RejectsReplayedWithinSlidingWindow()
+    {
+        var key1 = new byte[32];
+        var key2 = new byte[32];
+        RandomNumberGenerator.Fill(key1);
+        RandomNumberGenerator.Fill(key2);
+
+        var sender = new CipherSession(key1, key2);
+        var receiver = new CipherSession(key2, key1);
+
+        var enc0 = sender.Encrypt(new byte[] { 10 });
+        var enc1 = sender.Encrypt(new byte[] { 20 });
+
+        // Принимаем оба
+        receiver.Decrypt(enc0);
+        receiver.Decrypt(enc1);
+
+        // Повторная отправка enc0 (seq=0) должна быть отвергнута как дубликат
+        Assert.Throws<InvalidOperationException>(() => receiver.Decrypt(enc0));
+
+        // Повторная отправка enc1 (seq=1) тоже должна быть отвергнута
+        Assert.Throws<InvalidOperationException>(() => receiver.Decrypt(enc1));
+    }
+
+    [Fact]
+    public void Decrypt_RejectsPacketTooOld()
+    {
+        var key1 = new byte[32];
+        var key2 = new byte[32];
+        RandomNumberGenerator.Fill(key1);
+        RandomNumberGenerator.Fill(key2);
+
+        var sender = new CipherSession(key1, key2);
+        var receiver = new CipherSession(key2, key1);
+
+        // Шифруем 65 пакетов (seq 0..64)
+        var encrypted = new byte[65][];
+        for (int i = 0; i < 65; i++)
+            encrypted[i] = sender.Encrypt(new byte[] { (byte)i });
+
+        // Принимаем только seq=64 (сдвигаем окно максимально вперёд)
+        receiver.Decrypt(encrypted[64]);
+
+        // Пакет seq=0 теперь за пределами окна (diff = 64 >= 64)
+        Assert.Throws<InvalidOperationException>(() => receiver.Decrypt(encrypted[0]));
+
+        // Пакет seq=1 тоже за пределами окна (diff = 63, но == WindowSize - 1, в окне)
+        // Фактически: diff = 64 - 1 = 63 < 64, значит в окне — должен пройти
+        var dec1 = receiver.Decrypt(encrypted[1]);
+        Assert.Equal(new byte[] { 1 }, dec1);
+    }
+}
+
+public class IpPoolThreadSafetyTests
+{
+    [Fact]
+    public void AssignIp_ThreadSafety()
+    {
+        var pool = new IpPool("thread-test");
+        const int threadCount = 50;
+        var ips = new string[threadCount];
+        var nodeIds = new byte[threadCount][];
+
+        for (int i = 0; i < threadCount; i++)
+            nodeIds[i] = SHA256.HashData(BitConverter.GetBytes(i));
+
+        // Параллельно назначаем IP из разных потоков
+        Parallel.For(0, threadCount, i =>
+        {
+            ips[i] = pool.AssignIp(nodeIds[i]);
+        });
+
+        // Все IP должны быть уникальными
+        var uniqueIps = new HashSet<string>(ips);
+        Assert.Equal(threadCount, uniqueIps.Count);
+
+        // Повторное назначение для тех же nodeId должно вернуть те же IP
+        Parallel.For(0, threadCount, i =>
+        {
+            var ip = pool.AssignIp(nodeIds[i]);
+            Assert.Equal(ips[i], ip);
+        });
+    }
+}

@@ -115,14 +115,26 @@ public sealed class ChatService
 
     private static ChatMessage DeserializeMessage(byte[] data)
     {
+        // Минимум: 1 (тип) + 2 (версия) + 2 (senderLen) + 2 (textLen) = 7 байт
+        if (data.Length < 7)
+            throw new ArgumentException("Chat message too short");
+
         var offset = 3;
         var senderLen = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset));
         offset += 2;
+
+        if (offset + senderLen + 2 > data.Length)
+            throw new ArgumentException("Chat message sender length exceeds buffer");
+
         var senderIp = Encoding.UTF8.GetString(data.AsSpan(offset, senderLen));
         offset += senderLen;
 
         var textLen = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(offset));
         offset += 2;
+
+        if (offset + textLen > data.Length)
+            throw new ArgumentException("Chat message text length exceeds buffer");
+
         var text = Encoding.UTF8.GetString(data.AsSpan(offset, textLen));
 
         return new ChatMessage

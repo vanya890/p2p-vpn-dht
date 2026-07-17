@@ -199,36 +199,8 @@ public sealed class FileShareService
         var chunkIndex = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
         var chunkData = data.AsSpan(5);
 
-        lock (_lock)
-        {
-            var transfer = _incomingTransfers.Values
-                .FirstOrDefault(t => t.SenderIp == senderIp);
-
-            if (transfer != null)
-            {
-                try
-                {
-                    using var fs = new FileStream(transfer.TempPath, FileMode.Append, FileAccess.Write,
-                        FileShare.None, Constants.FileChunkSize, useAsync: false);
-                    fs.Write(chunkData);
-                    transfer.ReceivedChunks++;
-                    transfer.BytesReceived += chunkData.Length;
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Failed to write chunk {Index} from {Ip}", chunkIndex, senderIp);
-                }
-            }
-        }
-    }
-
-    private void HandleDone(byte[] data, string senderIp)
-    {
-        if (data.Length < 5) return;
-        var chunkCount = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
-
         IncomingTransfer? transfer = null;
-        string? destPath = null;
+        bool shouldFinalize = false;
 
         lock (_lock)
         {
@@ -237,26 +209,87 @@ public sealed class FileShareService
 
             if (transfer != null)
             {
-                destPath = Path.Combine(_sharedDir, transfer.FileName);
-
-                if (File.Exists(destPath))
+                try
                 {
-                    var nameOnly = Path.GetFileNameWithoutExtension(transfer.FileName);
-                    var ext = Path.GetExtension(transfer.FileName);
-                    destPath = Path.Combine(_sharedDir, $"{nameOnly}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
-                }
+                    // Записываем чанк по точному смещению, а не через Append
+                    using var fs = new FileStream(transfer.TempPath, FileMode.OpenOrCreate, FileAccess.Write,
+                        FileShare.None, Constants.FileChunkSize, useAsync: false);
+                    long offset = (long)chunkIndex * Constants.FileChunkSize;
+                    fs.Seek(offset, SeekOrigin.Begin);
+                    fs.Write(chunkData);
+                    transfer.ReceivedChunks++;
+                    transfer.BytesReceived += chunkData.Length;
 
-                _incomingTransfers.Remove($"{senderIp}:{transfer.FileName}");
+                    // Проверяем, получены ли все чанки (если ExpectedChunks уже известен из Done-пакета)
+                    if (transfer.ExpectedChunks > 0 && transfer.ReceivedChunks >= transfer.ExpectedChunks)
+                        shouldFinalize = true;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to write chunk {Index} from {Ip}", chunkIndex, senderIp);
+                }
             }
         }
 
-        if (transfer != null && destPath != null && File.Exists(transfer.TempPath))
+        if (shouldFinalize && transfer != null)
+            FinalizeTransfer(transfer, senderIp);
+    }
+
+    private void HandleDone(byte[] data, string senderIp)
+    {
+        if (data.Length < 5) return;
+        var chunkCount = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
+
+        IncomingTransfer? transfer = null;
+        bool shouldFinalize = false;
+
+        lock (_lock)
+        {
+            transfer = _incomingTransfers.Values
+                .FirstOrDefault(t => t.SenderIp == senderIp);
+
+            if (transfer != null)
+            {
+                transfer.ExpectedChunks = chunkCount;
+
+                // Если все чанки уже получены, финализируем сразу
+                if (transfer.ReceivedChunks >= transfer.ExpectedChunks)
+                    shouldFinalize = true;
+            }
+        }
+
+        if (shouldFinalize && transfer != null)
+            FinalizeTransfer(transfer, senderIp);
+    }
+
+    /// <summary>
+    /// Перемещает завершённый временный файл в общую директорию.
+    /// </summary>
+    private void FinalizeTransfer(IncomingTransfer transfer, string senderIp)
+    {
+        string? destPath;
+
+        lock (_lock)
+        {
+            destPath = Path.Combine(_sharedDir, transfer.FileName);
+
+            if (File.Exists(destPath))
+            {
+                var nameOnly = Path.GetFileNameWithoutExtension(transfer.FileName);
+                var ext = Path.GetExtension(transfer.FileName);
+                destPath = Path.Combine(_sharedDir, $"{nameOnly}_{DateTime.Now:yyyyMMdd_HHmmss}{ext}");
+            }
+
+            _incomingTransfers.Remove($"{senderIp}:{transfer.FileName}");
+        }
+
+        if (File.Exists(transfer.TempPath))
         {
             try
             {
                 File.Move(transfer.TempPath, destPath);
                 _logger.LogInformation("File received: {Name} from {Ip} ({Chunks} chunks, {Size} bytes)",
-                    transfer.FileName, senderIp, chunkCount, transfer.BytesReceived);
+                    transfer.FileName, senderIp, transfer.ExpectedChunks, transfer.BytesReceived);
             }
             catch (Exception ex)
             {
@@ -289,6 +322,7 @@ internal sealed class IncomingTransfer
     public long FileSize { get; set; }
     public long BytesReceived { get; set; }
     public int ReceivedChunks { get; set; }
+    public int ExpectedChunks { get; set; }
     public string SenderIp { get; set; } = "";
     public string TempPath { get; set; } = "";
 }

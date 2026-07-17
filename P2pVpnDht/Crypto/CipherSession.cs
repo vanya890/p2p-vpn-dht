@@ -5,12 +5,30 @@ namespace P2pVpnDht.Crypto;
 
 public sealed class CipherSession
 {
+    private const int ReplayWindowSize = 64;
+
     private readonly byte[] _sendKey;
     private readonly byte[] _recvKey;
     private ulong _sendSeq;
-    private ulong _recvSeq;
     private readonly object _sendLock = new();
     private readonly object _recvLock = new();
+
+    /// <summary>
+    /// Максимальный принятый номер последовательности.
+    /// Начальное значение 0 означает, что ни один пакет ещё не принят.
+    /// </summary>
+    private ulong _recvSeqMax;
+
+    /// <summary>
+    /// Битовая маска принятых пакетов в окне [_recvSeqMax - 63 .. _recvSeqMax].
+    /// Бит 0 соответствует _recvSeqMax, бит 1 — (_recvSeqMax - 1) и т.д.
+    /// </summary>
+    private ulong _replayBitmap;
+
+    /// <summary>
+    /// Флаг, что хотя бы один пакет уже был принят.
+    /// </summary>
+    private bool _recvInitialized;
 
     public CipherSession(byte[] sendKey, byte[] recvKey)
     {
@@ -63,10 +81,42 @@ public sealed class CipherSession
             var tag = encrypted.Slice(20, 16);
             var ciphertext = encrypted.Slice(36);
 
-            if (seq < _recvSeq)
-                throw new InvalidOperationException("Replay detected or out-of-order");
+            // Проверка скользящего окна реплей-защиты
+            if (_recvInitialized)
+            {
+                if (seq > _recvSeqMax)
+                {
+                    // Новый пакет опережает окно — сдвигаем
+                    var shift = seq - _recvSeqMax;
+                    if (shift >= ReplayWindowSize)
+                        _replayBitmap = 0;
+                    else
+                        _replayBitmap <<= (int)shift;
 
-            _recvSeq = seq + 1;
+                    _recvSeqMax = seq;
+                    _replayBitmap |= 1; // Помечаем текущий seq как принятый (бит 0)
+                }
+                else
+                {
+                    // Пакет в рамках окна или старше
+                    var diff = _recvSeqMax - seq;
+                    if (diff >= ReplayWindowSize)
+                        throw new InvalidOperationException("Replay detected: packet too old");
+
+                    var bit = 1UL << (int)diff;
+                    if ((_replayBitmap & bit) != 0)
+                        throw new InvalidOperationException("Replay detected: duplicate packet");
+
+                    _replayBitmap |= bit;
+                }
+            }
+            else
+            {
+                // Первый принятый пакет
+                _recvSeqMax = seq;
+                _replayBitmap = 1;
+                _recvInitialized = true;
+            }
 
             var plaintextBuf = ArrayPool<byte>.Shared.Rent(ciphertext.Length);
             try

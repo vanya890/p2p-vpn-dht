@@ -13,6 +13,7 @@ public sealed class IpPool
     private readonly byte[] _subnetPrefix;
     private readonly ConcurrentDictionary<string, string> _assignedIps = new();
     private int _nextHostByte;
+    private readonly object _poolLock = new();
 
     public IpPool(string networkName)
     {
@@ -33,12 +34,19 @@ public sealed class IpPool
         if (_assignedIps.TryGetValue(key, out var existing))
             return existing;
 
-        var hostByte = (byte)(_nextHostByte++);
-        if (_nextHostByte > 254) _nextHostByte = 2;
+        lock (_poolLock)
+        {
+            // Повторная проверка под блокировкой (double-check)
+            if (_assignedIps.TryGetValue(key, out existing))
+                return existing;
 
-        var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
-        _assignedIps[key] = ip;
-        return ip;
+            var hostByte = (byte)(_nextHostByte++);
+            if (_nextHostByte > 254) _nextHostByte = 2;
+
+            var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
+            _assignedIps[key] = ip;
+            return ip;
+        }
     }
 
     /// <summary>
@@ -49,12 +57,19 @@ public sealed class IpPool
         if (_assignedIps.TryGetValue(key, out var existing))
             return existing;
 
-        var hostByte = (byte)(_nextHostByte++);
-        if (_nextHostByte > 254) _nextHostByte = 2;
+        lock (_poolLock)
+        {
+            // Повторная проверка под блокировкой (double-check)
+            if (_assignedIps.TryGetValue(key, out existing))
+                return existing;
 
-        var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
-        _assignedIps[key] = ip;
-        return ip;
+            var hostByte = (byte)(_nextHostByte++);
+            if (_nextHostByte > 254) _nextHostByte = 2;
+
+            var ip = $"{_subnetPrefix[0]}.{_subnetPrefix[1]}.{_subnetPrefix[2]}.{hostByte}";
+            _assignedIps[key] = ip;
+            return ip;
+        }
     }
 
     /// <summary>

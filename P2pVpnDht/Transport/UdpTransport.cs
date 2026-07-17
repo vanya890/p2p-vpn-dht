@@ -14,7 +14,6 @@ public sealed class UdpTransport : IDisposable
     private readonly ILogger _logger;
     private readonly ArrayPool<byte> _pool = ArrayPool<byte>.Shared;
     private Task? _receiveTask;
-    private byte[]? _recvBuf;
     private bool _disposed;
 
     public int LocalPort => ((IPEndPoint)_udp.Client.LocalEndPoint!).Port;
@@ -29,36 +28,23 @@ public sealed class UdpTransport : IDisposable
 
     public void StartReceive(Func<IPEndPoint, byte[], ValueTask> onMessage, CancellationToken ct)
     {
-        _recvBuf = _pool.Rent(65536);
-
         _receiveTask = Task.Run(async () =>
         {
-            try
+            while (!ct.IsCancellationRequested)
             {
-                while (!ct.IsCancellationRequested)
+                try
                 {
-                    try
-                    {
-                        var result = await _udp.ReceiveAsync(ct);
-                        var data = new byte[result.Buffer.Length];
-                        Buffer.BlockCopy(result.Buffer, 0, data, 0, result.Buffer.Length);
-                        await onMessage(result.RemoteEndPoint, data);
-                    }
-                    catch (ObjectDisposedException) { break; }
-                    catch (OperationCanceledException) { break; }
-                    catch (Exception ex)
-                    {
-                        _logger.LogError(ex, "UDP receive error");
-                        try { await Task.Delay(100, ct); } catch { break; }
-                    }
+                    var result = await _udp.ReceiveAsync(ct);
+                    var data = new byte[result.Buffer.Length];
+                    Buffer.BlockCopy(result.Buffer, 0, data, 0, result.Buffer.Length);
+                    await onMessage(result.RemoteEndPoint, data);
                 }
-            }
-            finally
-            {
-                if (_recvBuf != null)
+                catch (ObjectDisposedException) { break; }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex)
                 {
-                    _pool.Return(_recvBuf);
-                    _recvBuf = null;
+                    _logger.LogError(ex, "UDP receive error");
+                    try { await Task.Delay(100, ct); } catch { break; }
                 }
             }
         }, ct);
@@ -79,11 +65,6 @@ public sealed class UdpTransport : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (_recvBuf != null)
-        {
-            _pool.Return(_recvBuf);
-            _recvBuf = null;
-        }
         _udp.Dispose();
     }
 }
