@@ -45,7 +45,7 @@ public sealed class ChatService
 
         var payload = SerializeMessage(msg);
         await _node.BroadcastMessageAsync(payload, ct);
-        _logger.LogInformation("Chat sent: {Text}", text);
+        _logger.LogInformation("Chat sent: [length={Length} chars]", text.Length);
     }
 
     public void HandleMessage(byte[] data)
@@ -60,7 +60,7 @@ public sealed class ChatService
                     _history.Dequeue();
             }
 
-            _logger.LogInformation("Chat received from {Ip}: {Text}", msg.SenderIp, msg.Text);
+            _logger.LogInformation("Chat received from {Ip}: [length={Length} chars]", msg.SenderIp.MaskIp(), msg.Text.Length);
             OnMessageReceived?.Invoke(msg);
         }
         catch (Exception ex)

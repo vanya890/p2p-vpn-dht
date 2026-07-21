@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
+using P2pVpnDht.Bridge;
 
 namespace P2pVpnDht.Bridge;
 
@@ -270,7 +271,8 @@ public sealed class ActionHandlers
 
         if (!string.IsNullOrEmpty(filePath))
         {
-            var data = InviteFile.LoadFromFile(filePath);
+            string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
+            var data = InviteFile.LoadFromFile(sanitizedPath);
             if (data == null) return _staticJsonCache["no_path"];
             var parsed = InviteFile.Parse(data);
             if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
@@ -303,7 +305,7 @@ public sealed class ActionHandlers
             var parts = cleanCode.Split(':', StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 3)
             {
-                network = parts[0];
+                network = InputSanitizer.SanitizeNetworkName(parts[0]);
                 endpoint = $"{parts[1]}:{parts[2]}";
             }
             else if (parts.Length == 2 && int.TryParse(parts[^1], out _))

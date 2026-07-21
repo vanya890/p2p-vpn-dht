@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 
@@ -20,6 +21,13 @@ public static class PersistentConfig
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
+
+    private static Microsoft.Extensions.Logging.ILogger? _logger;
+
+    public static void SetLogger(Microsoft.Extensions.Logging.ILogger logger)
+    {
+        _logger = logger;
+    }
 
     public static Config Load(string? configPath = null)
     {
@@ -57,7 +65,10 @@ public static class PersistentConfig
                 };
             }
         }
-        catch { }
+        catch
+        {
+            _logger?.LogWarning("Failed to load config from {Path}", path);
+        }
 
         return new Config
         {
@@ -96,7 +107,10 @@ public static class PersistentConfig
         public string NetworkName { get; set; } = "default";
         public int UdpPort { get; set; } = 9876;
         public List<string> BootstrapPeers { get; set; } = new();
+        
+        [JsonIgnore]
         public string? PrivateKeyHex { get; set; }
+        
         public int Mtu { get; set; } = 1400;
         public int DhtRefreshIntervalSec { get; set; } = 30;
         public int PexIntervalSec { get; set; } = 15;

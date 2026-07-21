@@ -82,7 +82,9 @@ public sealed class StunClient : IDisposable
                     await _udp.SendAsync(punchPacket, punchPacket.Length, target);
                     sentCount++;
                 }
-                catch { }
+                catch (Exception ex) {
+                    _logger.LogDebug(ex, "Hole punch send failed to {Target}", target);
+                }
             }
 
             try
@@ -102,7 +104,9 @@ public sealed class StunClient : IDisposable
                     receivedCount++;
                 }
             }
-            catch { }
+            catch (Exception ex) {
+                _logger.LogDebug(ex, "Hole punch receive error");
+            }
 
             await Task.Delay(Constants.HolePunchDelayMs, ct);
         }

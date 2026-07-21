@@ -76,12 +76,14 @@ public sealed class KademliaEngine
 
         var hasRealId = senderNodeId.Array!.Any(b => b != 0);
 
+#if DEBUG
         if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
         {
             var isZero = senderNodeId.All(b => b == 0);
             if (isZero || remote.ToString().Contains("192.168"))
-                Console.WriteLine($"[DHT {Convert.ToHexString(_nodeId)[..2]}] recv from {remote} type={msgType} sender={Convert.ToHexString(senderNodeId)} payload={Convert.ToHexString(payload)}");
+                _logger.LogDebug("DHT recv from {Remote} type={MessageType} sender={NodeId}", remote, msgType, Convert.ToHexString(senderNodeId));
         }
+#endif
 
         if (hasRealId)
         {

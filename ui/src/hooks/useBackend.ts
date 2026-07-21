@@ -64,15 +64,23 @@ export function useBackend() {
   const logIdRef = useRef(100);
   const pendingMessagesRef = useRef<Array<{ action: string; data?: Record<string, unknown> }>>([]);
   const msgIdRef = useRef(100);
+  const logsRef = useRef<Map<string, LogEntry>>(new Map());
 
   const addLog = useCallback((level: LogEntry['level'], message: string, source?: string) => {
-    setLogs(prev => [{
-      id: String(logIdRef.current++),
+    const id = String(logIdRef.current++);
+    const entry: LogEntry = {
+      id,
       timestamp: new Date(),
       level,
       message,
       source
-    }, ...prev].slice(0, 200));
+    };
+    logsRef.current.set(id, entry);
+    
+    setLogs(prev => {
+      const newLogs = [entry, ...Array.from(prev.values()).slice(0, 199)];
+      return newLogs;
+    });
   }, []);
 
   const sendAction = useCallback((action: string, data?: Record<string, unknown>) => {
@@ -238,18 +246,20 @@ export function useBackend() {
               setDhtNodes(data);
             }
           }
-        } catch {}
+        } catch (err) {
+          console.error('WebSocket parsing failed:', err);
+        }
       };
 
       ws.onclose = () => {
         setConnected(false);
-        addLog('warn', 'Disconnected from backend', 'BRIDGE');
         reconnectTimer.current = window.setTimeout(connect, Math.min(3000 * Math.pow(2, reconnectAttempt), 30000));
         setReconnectAttempt(a => a + 1);
         addLog('warn', 'Disconnected from backend, reconnecting...', 'BRIDGE');
       };
 
-      ws.onerror = () => {
+      ws.onerror = (err) => {
+        addLog('error', 'WebSocket error occurred', 'BRIDGE');
         ws.close();
       };
     } catch {

@@ -153,7 +153,9 @@ public sealed class WintunAdapter : IDisposable
             await _cts.CancelAsync();
             if (_receiveLoop != null)
             {
-                try { await _receiveLoop; } catch { }
+                try { await _receiveLoop; } catch (Exception ex) {
+                    _logger.LogError(ex, "Wintun receive loop error");
+                }
             }
             _cts.Dispose();
         }
@@ -375,7 +377,9 @@ public sealed class WintunAdapter : IDisposable
         _readCts?.Cancel();
         if (_readTask != null)
         {
-            try { await _readTask; } catch { }
+            try { await _readTask; } catch (Exception ex) {
+                _logger.LogError(ex, "Wintun read task error");
+            }
         }
 
         if (_session != IntPtr.Zero)

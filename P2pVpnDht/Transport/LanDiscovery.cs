@@ -80,7 +80,9 @@ public sealed class LanDiscovery : IDisposable
                 }
             }
             catch (OperationCanceledException) { break; }
-            catch { }
+            catch (Exception ex) {
+                _logger.LogError(ex, "LAN discovery error");
+            }
         }
     }
 

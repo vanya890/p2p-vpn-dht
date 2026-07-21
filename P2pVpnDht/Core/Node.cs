@@ -634,7 +634,7 @@ public sealed class Node : IAsyncDisposable
         if (conn != null)
         {
             OnPeerDisconnected?.Invoke(conn.VirtualIp);
-            _logger.LogInformation("Disconnected peer: {Ip}", virtualIp);
+            _logger.LogInformation("Disconnected peer: {Ip}", virtualIp.MaskIp());
         }
 
         await Task.CompletedTask;
@@ -889,7 +889,7 @@ public sealed class Node : IAsyncDisposable
 
                 foreach (var (peer, peerKey, peerIp, conn) in newConnections)
                 {
-                    _logger.LogInformation("New peer: {Peer} -> {Ip}", peer, peerIp);
+                    _logger.LogInformation("New peer: {Peer} -> {Ip}", peer, peerIp.MaskIp());
                     _contactStore.GetOrCreateContact(peerKey, peerIp);
                     OnPeerConnected?.Invoke(conn);
                 }

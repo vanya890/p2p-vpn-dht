@@ -187,13 +187,18 @@ export function useVoiceChat() {
   const startCall = useCallback(async (peerId: string) => {
     setSelectedPeer(peerId);
     
-    if (!isMicActive && mediaStreamRef.current) {
-      await requestMicAccess();
-    } else if (!isMicActive) {
-      await requestMicAccess();
+    try {
+      if (!isMicActive && mediaStreamRef.current) {
+        await requestMicAccess();
+      } else if (!isMicActive) {
+        await requestMicAccess();
+      }
+      
+      await offerToPeer(peerId);
+    } catch (err) {
+      console.error('Start call failed:', err);
+      setSelectedPeer(null);
     }
-    
-    await offerToPeer(peerId);
   }, [isMicActive, requestMicAccess, offerToPeer]);
 
   const endCall = useCallback(() => {
@@ -323,7 +328,9 @@ export function useVoiceChat() {
         audio.srcObject = stream;
         audio.volume = volume;
         audio.muted = !isSpeakerActive;
-        audio.play().catch(() => {});
+        audio.play().catch(err => {
+          console.error('Audio play failed:', err);
+        });
         audioElementRef.current = audio;
       });
     }

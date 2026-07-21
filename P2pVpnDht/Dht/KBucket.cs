@@ -75,8 +75,10 @@ public sealed class KBucket
                 r.Endpoint.Address.Equals(endpoint.Address) && r.Endpoint.Port == endpoint.Port && r.NodeId.All(b => b == 0));
             if (match != null)
             {
+#if DEBUG
                 if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
-                    Console.WriteLine($"[KB] RemoveZeroIdAtEndpoint removed {Convert.ToHexString(match.NodeId)[..8]}@{match.Endpoint}");
+                    _logger.LogDebug("KBucket RemoveZeroIdAtEndpoint removed {NodeId}@{Endpoint}", Convert.ToHexString(match.NodeId)[..8], match.Endpoint);
+#endif
                 _records.Remove(match);
             }
         }

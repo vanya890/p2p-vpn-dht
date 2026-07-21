@@ -52,7 +52,7 @@ public sealed class FileShareService
     {
         if (!File.Exists(filePath))
         {
-            _logger.LogWarning("File not found: {Path}", filePath);
+            _logger.LogWarning("File not found: {Name}", Path.GetFileName(filePath));
             return;
         }
 
@@ -148,7 +148,7 @@ public sealed class FileShareService
                     transfer.Progress = 100;
                     OnTransferCompleted?.Invoke(transfer);
 
-                    _logger.LogInformation("File sent: {Name} to {Ip}", transfer.FileName, virtualIp);
+                    _logger.LogInformation("File sent: {Name} to {Ip}", transfer.FileName, virtualIp.MaskIp());
                 }
                 finally
                 {
@@ -210,7 +210,7 @@ public sealed class FileShareService
             };
         }
 
-        _logger.LogInformation("File shared by {Ip}: {Name} ({Size})", senderIp, fileName, fileSize);
+        _logger.LogInformation("File shared: {Name} ({Size})", fileName, fileSize);
     }
 
     private void HandleChunk(byte[] data, string senderIp)
@@ -247,7 +247,7 @@ public sealed class FileShareService
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogError(ex, "Failed to write chunk {Index} from {Ip}", chunkIndex, senderIp);
+                    _logger.LogError(ex, "Failed to write chunk {Index}", chunkIndex);
                 }
             }
         }
@@ -309,8 +309,8 @@ public sealed class FileShareService
             try
             {
                 File.Move(transfer.TempPath, destPath);
-                _logger.LogInformation("File received: {Name} from {Ip} ({Chunks} chunks, {Size} bytes)",
-                    transfer.FileName, senderIp, transfer.ExpectedChunks, transfer.BytesReceived);
+                _logger.LogInformation("File received: {Name} ({Chunks} chunks, {Size} bytes)",
+                    transfer.FileName, transfer.ExpectedChunks, transfer.BytesReceived);
             }
             catch (Exception ex)
             {
