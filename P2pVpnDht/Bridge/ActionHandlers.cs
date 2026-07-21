@@ -277,16 +277,7 @@ public sealed class ActionHandlers
 
         if (!string.IsNullOrEmpty(filePath))
         {
-<<<<<<< HEAD
-            string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
-            var data = InviteFile.LoadFromFile(sanitizedPath);
-            if (data == null) return _staticJsonCache["no_path"];
-            var parsed = InviteFile.Parse(data);
-            if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
-            _ = Task.Run(async () =>
-=======
             try
->>>>>>> buttery-gas-origin/buttery-gas
             {
                 string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
                 var data = InviteFile.LoadFromFile(sanitizedPath);

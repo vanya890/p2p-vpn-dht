@@ -65,15 +65,9 @@ public static class PersistentConfig
                 };
             }
         }
-<<<<<<< HEAD
-        catch
-        {
-            _logger?.LogWarning("Failed to load config from {Path}", path);
-=======
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to load persistent config from {Path}", _path);
->>>>>>> buttery-gas-origin/buttery-gas
         }
 
         return new Config

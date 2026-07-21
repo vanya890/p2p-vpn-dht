@@ -538,51 +538,77 @@ public sealed class DirectMessagesResult
     }
 }
 
-    public void IncrementUnread(string channelId, string excludeSenderIp)
-    {
-        _unreadCounts.AddOrUpdate(channelId, 1, (_, count) => count + 1);
-    }
+public sealed class ChannelResult
+{
+    public string ChannelId { get; init; } = "";
+    public string ChannelName { get; init; } = "";
+    public DateTime CreatedAt { get; init; }
+    public bool IsDefault { get; init; }
+}
 
-    public int GetUnreadCount(string channelId)
+public sealed class ChannelMessagesResult
+{
+    public IReadOnlyList<ChannelMessage> Messages { get; init; }
+    public bool HasPrevious { get; init; }
+    public bool HasNext { get; init; }
+    public string? FirstCursor { get; init; }
+    public string? LastCursor { get; init; }
+    
+    public ChannelMessagesResult(
+        IReadOnlyList<ChannelMessage> messages,
+        bool hasPrevious,
+        bool hasNext,
+        string? firstCursor,
+        string? lastCursor)
     {
-        return _unreadCounts.TryGetValue(channelId, out var count) ? count : 0;
+        Messages = messages;
+        HasPrevious = hasPrevious;
+        HasNext = hasNext;
+        FirstCursor = firstCursor;
+        LastCursor = lastCursor;
     }
+}
 
-    public void MarkAsRead(string channelId)
-    {
-        _unreadCounts.TryRemove(channelId, out _);
-    }
+public int GetUnreadCount(string channelId)
+{
+    return _unreadCounts.TryGetValue(channelId, out var count) ? count : 0;
+}
 
-    public IReadOnlyDictionary<string, int> GetAllUnread()
-    {
-        return _unreadCounts.ToDictionary(kv => kv.Key, kv => kv.Value);
-    }
+public void MarkAsRead(string channelId)
+{
+    _unreadCounts.TryRemove(channelId, out _);
+}
 
-    public void IncrementDmUnread(string otherIp)
-    {
-        _unreadCounts.AddOrUpdate($"dm_{otherIp}", 1, (_, count) => count + 1);
-    }
+public IReadOnlyDictionary<string, int> GetAllUnread()
+{
+    return _unreadCounts.ToDictionary(kv => kv.Key, kv => kv.Value);
+}
 
-    public int GetDmUnread(string otherIp)
-    {
-        return _unreadCounts.TryGetValue($"dm_{otherIp}", out var count) ? count : 0;
-    }
+public void IncrementDmUnread(string otherIp)
+{
+    _unreadCounts.AddOrUpdate($"dm_{otherIp}", 1, (_, count) => count + 1);
+}
 
-    public void MarkDmAsRead(string otherIp)
-    {
-        _unreadCounts.TryRemove($"dm_{otherIp}", out _);
-    }
+public int GetDmUnread(string otherIp)
+{
+    return _unreadCounts.TryGetValue($"dm_{otherIp}", out var count) ? count : 0;
+}
 
-    public List<ChannelMessage> SearchMessages(string networkName, string query, int limit = 50)
+public void MarkDmAsRead(string otherIp)
+{
+    _unreadCounts.TryRemove($"dm_{otherIp}", out _);
+}
+
+public List<ChannelMessage> SearchMessages(string networkName, string query, int limit = 50)
+{
+    try
     {
-        try
+        lock (_lock)
         {
-            lock (_lock)
-            {
-                var results = new List<ChannelMessage>();
-                if (!_networkChannels.ContainsKey(networkName)) return results;
-                var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
-            
+            var results = new List<ChannelMessage>();
+            if (!_networkChannels.ContainsKey(networkName)) return results;
+            var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
+        
             foreach (var kvp in _channelMessages)
             {
                 if (!channelIds.Contains(kvp.Key)) continue;
@@ -592,12 +618,13 @@ public sealed class DirectMessagesResult
                 {
                     var m = msgs[i];
                     if (!m.IsDeleted && (m.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                       m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase)))
+                        m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase)))
                     {
                         results.Add(m);
                         if (results.Count >= limit) break;
                     }
                 }
+
                 if (results.Count >= limit) break;
             }
             results.Sort((a, b) => b.Timestamp.CompareTo(a.Timestamp));
@@ -605,10 +632,10 @@ public sealed class DirectMessagesResult
                 results.RemoveRange(limit, results.Count - limit);
             return results;
         }
-        catch (Exception ex)
-        {
-            return new List<ChannelMessage>();
-        }
+    }
+    catch (Exception ex)
+    {
+        return new List<ChannelMessage>();
     }
 }
 

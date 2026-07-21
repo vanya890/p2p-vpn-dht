@@ -280,30 +280,6 @@ public sealed class WintunAdapter : IDisposable
         }
     }
 
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
-=======
-                Arguments = $"interface ip set address name=\"{_adapterName}\" static {_ipAddress} {_subnetMask}",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-                Verb = "runas" // Требует админских прав
-            };
-
-            using var process = System.Diagnostics.Process.Start(psi);
-            process?.WaitForExit();
-
-            _logger.LogInformation("IP configured: {Ip}/{Mask}", _ipAddress, _subnetMask);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to configure IP address");
-            throw new InvalidOperationException(
-                "Не удалось настроить IP адрес. Запустите приложение от имени администратора.", ex);
-        }
-    }
-
     private async Task ReadLoopAsync(CancellationToken ct)
     {
         var buffer = new byte[_mtu];
@@ -338,7 +314,6 @@ public sealed class WintunAdapter : IDisposable
     {
         PacketReceived?.Invoke(packet);
     }
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
 
     public void Dispose()
     {

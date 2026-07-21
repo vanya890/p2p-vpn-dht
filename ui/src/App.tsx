@@ -67,7 +67,7 @@ export default function App() {
         <div className={`w-60 md:w-64 flex-shrink-0 border-r border-[#1f2023] ${ANIMATION_KEYFRAMES.slideInLeft}`}>
           <ChannelSidebar
             networkName={currentNetwork}
-            channels={networks.flatMap(n => n.peers.map((p, i) => ({ id: p.id, name: `channel-${i}`, network: n.name, createdAt: n.createdAt, isDefault: i === 0 }))).concat([{ id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date(), isDefault: true }])
+            channels={networks.flatMap(n => n.peers.map((p, i) => ({ id: p.id, name: `channel-${i}`, network: n.name, createdAt: n.createdAt, isDefault: i === 0 }))).concat([{ id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date(), isDefault: true }])}
             selectedChannel={selectedChannel}
             onSelectChannel={(name) => {
               setSelectedChannel(name);
