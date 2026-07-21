@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 using System;
 using System.Collections.Generic;
 using System.Net;
@@ -124,7 +123,10 @@ class Program
             {
                 try { await Task.Delay(5000, _cts.Token); _tray?.UpdateStatus(); }
                 catch (OperationCanceledException) { break; }
-                catch { }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error in tray status update loop");
+                }
             }
         });
 
@@ -146,58 +148,10 @@ class Program
         bool debug = false;
         bool useDefaults = false;
 
-=======
-using System.Windows;
-using Microsoft.Extensions.Logging;
-using P2pVpnDht.Core;
-
-namespace P2pVpnDht;
-
-/// <summary>
-/// Точка входа приложения.
-/// </summary>
-public static class Program
-{
-    [STAThread]
-    public static void Main(string[] args)
-    {
-        // Создаём директорию для логов
-        var logDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs");
-        Directory.CreateDirectory(logDir);
-
-        // Проверяем аргументы командной строки
-        if (args.Length > 0 && args[0] == "--cli")
-        {
-            RunCli(args.Skip(1).ToArray());
-            return;
-        }
-
-        // Запускаем WPF приложение
-        var app = new App();
-        app.InitializeComponent();
-        app.Run();
-    }
-
-    private static async void RunCli(string[] args)
-    {
-        using var loggerFactory = LoggerFactory.Create(builder =>
-            builder.AddConsole().SetMinimumLevel(LogLevel.Debug));
-        var logger = loggerFactory.CreateLogger("P2P-VPN-CLI");
-
-        logger.LogInformation("P2P VPN DHT — CLI mode");
-
-        // Парсим аргументы
-        string? networkName = null;
-        string? privateKey = null;
-        var bootstrapPeers = new List<string>();
-        int port = 9876;
-
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
-<<<<<<< HEAD
                 case "--network":
                 case "-n":
                     if (i + 1 < args.Length) networkName = args[++i];
@@ -219,24 +173,10 @@ public static class Program
                     break;
                 case "--defaults":
                     useDefaults = true;
-=======
-                case "--network" when i + 1 < args.Length:
-                    networkName = args[++i];
-                    break;
-                case "--key" when i + 1 < args.Length:
-                    privateKey = args[++i];
-                    break;
-                case "--bootstrap" when i + 1 < args.Length:
-                    bootstrapPeers.Add(args[++i]);
-                    break;
-                case "--port" when i + 1 < args.Length:
-                    int.TryParse(args[++i], out port);
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
                     break;
             }
         }
 
-<<<<<<< HEAD
         Config config;
         if (useDefaults)
         {
@@ -263,37 +203,153 @@ public static class Program
             if (debug) config = config with { DebugLogging = true };
         }
         return config;
-=======
-        if (string.IsNullOrEmpty(networkName))
+    }
+}
+        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {
-            logger.LogError("Требуется --network <name>");
+            MessageBox.Show($"Port {config.UdpPort} is already in use.\n\nTry a different port: --port <number>",
+                $"{Constants.AppName} — Port Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            _fileLogger?.Dispose();
             return;
         }
-
-        var config = new Config
+        catch (Exception ex)
         {
-            NetworkName = networkName,
-            PrivateKeyHex = privateKey,
-            UdpPort = port,
-            BootstrapPeers = bootstrapPeers,
-            DebugLogging = true
-        };
+            logger.LogError(ex, "Node start failed");
+            MessageBox.Show($"Failed to start network node:\n{ex.Message}\n\nCheck logs for details.",
+                $"{Constants.AppName} — Startup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
 
-        using var node = new Node(config, loggerFactory.CreateLogger<Node>());
-        await node.StartAsync();
+        var bridgePort = Constants.DefaultUiBridgePort;
 
-        logger.LogInformation("Node running. Press Ctrl+C to stop.");
-
-        // Ждём Ctrl+C
-        var cts = new CancellationTokenSource();
-        Console.CancelKeyPress += (s, e) =>
+        try
         {
-            e.Cancel = true;
-            cts.Cancel();
-        };
+            _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
+            _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
+            _node!.BroadcastEvent = (eventType, data) => _bridge.BroadcastEventAsync(eventType, data);
+        }
+        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
+        {
+            logger.LogWarning("UI Bridge port {Port} busy, trying next port", bridgePort);
+            bridgePort++;
+            try
+            {
+                _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
+                _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
+            }
+            catch (Exception ex2)
+            {
+                logger.LogError(ex2, "UI Bridge failed on all ports");
+                MessageBox.Show($"Cannot start web interface.\n{ex2.Message}",
+                    $"{Constants.AppName} — Bridge Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "UI Bridge failed");
+        }
 
-        await Task.Delay(Timeout.Infinite, cts.Token);
-        await node.StopAsync();
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+        // Persist the actual node identity so it survives restarts.
+        if (string.IsNullOrEmpty(config.PrivateKeyHex))
+        {
+            config = config with { PrivateKeyHex = _node!.Keys.PrivateKeyHex };
+            PersistentConfig.Save(config);
+        }
+        else
+        {
+            PersistentConfig.Save(config);
+        }
+
+        var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
+        guiForm.FormClosed += (_, _) => _cts.Cancel();
+
+        _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
+        _tray.OnExit += () => { guiForm.Close(); _cts.Cancel(); };
+
+        _ = Task.Run(async () =>
+        {
+            while (!_cts.IsCancellationRequested)
+            {
+                try { await Task.Delay(5000, _cts.Token); _tray?.UpdateStatus(); }
+                catch (OperationCanceledException) { break; }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error in tray status update loop");
+                }
+            }
+        });
+
+        Application.Run(guiForm);
+
+        _cts.Cancel();
+        _tray?.Dispose();
+        _bridge?.Dispose();
+        _node?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        _fileLogger?.Dispose();
+    }
+
+    static Config ParseArgs(string[] args)
+    {
+        string? networkName = null;
+        int? port = null;
+        var bootstrapPeers = new List<string>();
+        string? privateKeyHex = null;
+        bool debug = false;
+        bool useDefaults = false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--network":
+                case "-n":
+                    if (i + 1 < args.Length) networkName = args[++i];
+                    break;
+                case "--port":
+                case "-p":
+                    if (i + 1 < args.Length && int.TryParse(args[++i], out int p)) port = p;
+                    break;
+                case "--bootstrap":
+                case "-b":
+                    if (i + 1 < args.Length) bootstrapPeers.Add(args[++i]);
+                    break;
+                case "--key":
+                case "-k":
+                    if (i + 1 < args.Length) privateKeyHex = args[++i];
+                    break;
+                case "--debug":
+                    debug = true;
+                    break;
+                case "--defaults":
+                    useDefaults = true;
+                    break;
+            }
+        }
+
+        Config config;
+        if (useDefaults)
+        {
+            config = new Config
+            {
+                NetworkName = networkName ?? "default",
+                UdpPort = port ?? 9876,
+                BootstrapPeers = bootstrapPeers,
+                PrivateKeyHex = privateKeyHex,
+                DebugLogging = debug,
+                Mtu = 1400,
+                DhtRefreshIntervalSec = 30,
+                PexIntervalSec = 15,
+                DhtTimeoutMs = 3000
+            };
+        }
+        else
+        {
+            config = PersistentConfig.Load();
+            if (networkName != null) config = config with { NetworkName = networkName };
+            if (port != null) config = config with { UdpPort = port.Value };
+            if (bootstrapPeers.Count > 0) config = config with { BootstrapPeers = bootstrapPeers };
+            if (privateKeyHex != null) config = config with { PrivateKeyHex = privateKeyHex };
+            if (debug) config = config with { DebugLogging = true };
+        }
+        return config;
     }
 }

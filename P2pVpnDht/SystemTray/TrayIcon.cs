@@ -47,7 +47,7 @@ public sealed class TrayIcon : IDisposable
         copyIpItem.Click += (_, _) =>
         {
             try { System.Windows.Forms.Clipboard.SetText(_node.VirtualIp); }
-            catch { }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Failed to copy virtual IP to clipboard"); }
         };
         contextMenu.Items.Add(copyIpItem);
 
@@ -55,7 +55,7 @@ public sealed class TrayIcon : IDisposable
         copyIdItem.Click += (_, _) =>
         {
             try { System.Windows.Forms.Clipboard.SetText(_node.NodeIdHex); }
-            catch { }
+            catch (Exception ex) { _logger?.LogWarning(ex, "Failed to copy node ID to clipboard"); }
         };
         contextMenu.Items.Add(copyIdItem);
 

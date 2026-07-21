@@ -23,7 +23,10 @@ public partial class LogsWindow : Window
                 _logEntries.AddRange(lines);
                 UpdateDisplay();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to load log file: {Path}", logPath);
+            }
         }
         else
         {
@@ -49,7 +52,7 @@ public partial class LogsWindow : Window
         var logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs", "p2pvpn.log");
         if (File.Exists(logPath))
         {
-            try { File.Delete(logPath); } catch { }
+            try { File.Delete(logPath); } catch (Exception ex) { _logger?.LogWarning(ex, "Failed to delete log file: {Path}", logPath); }
         }
     }
 

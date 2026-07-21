@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, memo } from 'react';
 import { cn } from './cn';
 
 interface ToggleProps {
@@ -8,7 +8,7 @@ interface ToggleProps {
   onChange?: (value: boolean) => void;
 }
 
-function Toggle({ children, variant = 'default', label, onChange }: ToggleProps) {
+const Toggle = memo(function Toggle({ children, variant = 'default', label, onChange }: ToggleProps) {
   const [enabled, setEnabled] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
 
@@ -60,9 +60,13 @@ function Toggle({ children, variant = 'default', label, onChange }: ToggleProps)
       {children && (
         <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
       )}
+      </button>
+      {children && (
+        <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
+      )}
     </button>
   );
-}
+});
 
 export { Toggle };
 export type { ToggleProps };

@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { useState, useEffect, useCallback, useRef } from 'react';
+=======
+import { useState, useEffect, memo, useMemo } from 'react';
+>>>>>>> buttery-gas-origin/buttery-gas
 
 interface Toast {
   id: string;
@@ -37,10 +41,15 @@ export function useToast() {
   return { toasts, addToast, removeToast };
 }
 
-export default function ToastContainer({ toasts }: { toasts: Toast[] }) {
+function ToastContainer({ toasts }: { toasts: Toast[] }) {
+  const sortedToasts = useMemo(() => {
+    if (!toasts) return [];
+    return toasts;
+  }, [toasts]);
+
   return (
     <div className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
-      {toasts.map((toast) => (
+      {sortedToasts.map((toast) => (
         <div
           key={toast.id}
           role="alert"
@@ -58,3 +67,5 @@ export default function ToastContainer({ toasts }: { toasts: Toast[] }) {
     </div>
   );
 }
+
+export default memo(ToastContainer);

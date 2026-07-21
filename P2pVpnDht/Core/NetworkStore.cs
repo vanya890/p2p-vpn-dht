@@ -54,7 +54,11 @@ public sealed class NetworkStore
                 _networks = JsonSerializer.Deserialize<List<string>>(json) ?? new();
             }
         }
-        catch { _networks = new(); }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load networks from {Path}", _path);
+            _networks = new();
+        }
     }
 
     private void Save()
@@ -64,6 +68,9 @@ public sealed class NetworkStore
             var json = JsonSerializer.Serialize(_networks, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_path, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save networks to {Path}", _path);
+        }
     }
 }

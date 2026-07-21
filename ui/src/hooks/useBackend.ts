@@ -59,6 +59,10 @@ export function useBackend() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<Array<{id: string; fileName: string; fileSize: number; bytesTransferred: number; progress: number; status: string; targetIp: string}>>([]);
+  
+  const [channelCursors, setChannelCursors] = useState<Record<string, {first: string|null; last: string|null}>>({});
+  const [channelHasMorePrev, setChannelHasMorePrev] = useState<Record<string, boolean>>({});
+  const [channelHasMoreNext, setChannelHasMoreNext] = useState<Record<string, boolean>>({});
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
@@ -140,7 +144,7 @@ export function useBackend() {
             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
           } else if (data.event === 'dm_message') {
             const msg: ChannelMessage = {
-              id: String(msgIdRef.current++),
+              id: data.data.id || String(msgIdRef.current++),
               channel: `dm-${data.data.sender}`,
               sender: data.data.sender,
               senderName: data.data.senderName || data.data.sender,
@@ -148,17 +152,23 @@ export function useBackend() {
               timestamp: new Date(data.data.timestamp || Date.now()),
               isDM: true,
             };
-            setMessages(prev => [...prev, msg]);
+            setMessages(prev => {
+              if (prev.some(m => m.id === msg.id)) return prev;
+              return [...prev, msg];
+            });
           } else if (data.event === 'channel_message') {
             const msg: ChannelMessage = {
-              id: String(msgIdRef.current++),
+              id: data.data.id || String(msgIdRef.current++),
               channel: data.data.channel,
               sender: data.data.sender,
               senderName: data.data.senderName || data.data.sender,
               text: data.data.text,
               timestamp: new Date(data.data.timestamp || Date.now()),
             };
-            setMessages(prev => [...prev, msg]);
+            setMessages(prev => {
+              if (prev.some(m => m.id === msg.id)) return prev;
+              return [...prev, msg];
+            });
           } else if (data.event === 'channel_created') {
             const ch: Channel = {
               id: data.data.id || data.data.name,
@@ -198,15 +208,34 @@ export function useBackend() {
               isDefault: c.isDefault,
             })));
           } else if (data.messages !== undefined && Array.isArray(data.messages)) {
-            setMessages(data.messages.map((m: ChannelMessage, i: number) => ({
-              id: m.id || String(msgIdRef.current++),
-              channel: m.channel,
-              sender: m.sender,
-              senderName: m.senderName || m.sender,
-              text: m.text,
-              timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
-              isDM: m.isDM,
-            })));
+            const channel = data.messages[0]?.channel || 'general';
+            setMessages(prev => {
+              const existingIds = new Set(prev.map(m => m.id));
+              const newMessages = data.messages
+                .map((m: ChannelMessage, i: number) => ({
+                  id: m.id || String(msgIdRef.current++),
+                  channel: m.channel,
+                  sender: m.sender,
+                  senderName: m.senderName || m.sender,
+                  text: m.text,
+                  timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+                  isDM: m.isDM,
+                }))
+                .filter(m => !existingIds.has(m.id));
+              
+              if (newMessages.length === 0) return prev;
+              return [...prev, ...newMessages];
+            });
+            
+            if (data.pagination) {
+              setChannelCursors(prev => ({ ...prev, [channel]: {
+                first: data.pagination.firstCursor ?? prev[channel]?.first ?? null,
+                last: data.pagination.lastCursor ?? prev[channel]?.last ?? null,
+              } }));
+              setChannelHasMorePrev(prev => ({ ...prev, [channel]: data.pagination.hasPrev ?? false }));
+              setChannelHasMoreNext(prev => ({ ...prev, [channel]: data.pagination.hasNext ?? false }));
+            }
+          }
           } else if (data.networks !== undefined && Array.isArray(data.networks)) {
             setKnownNetworks(data.networks);
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
@@ -342,8 +371,8 @@ export function useBackend() {
     addLog('warn', `Deleted channel: #${name}`, 'CHANNEL');
   }, [sendAction, addLog]);
 
-  const getMessages = useCallback((channel: string) => {
-    sendAction('get_messages', { channel });
+  const getMessages = useCallback((channel: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
+    sendAction('get_messages', { channel, cursor, direction });
   }, [sendAction]);
 
   const sendMessage = useCallback((channel: string, text: string) => {
@@ -354,8 +383,8 @@ export function useBackend() {
     sendAction('send_dm', { peerId, text });
   }, [sendAction]);
 
-  const getDM = useCallback((peerId: string) => {
-    sendAction('get_dm', { peerId });
+  const getDM = useCallback((peerId: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
+    sendAction('get_dm', { peerId, cursor, direction });
   }, [sendAction]);
 
   const getDMConversations = useCallback(() => {
@@ -441,6 +470,9 @@ export function useBackend() {
     settings,
     inviteCode,
     transfers,
+    channelCursors,
+    channelHasMorePrev,
+    channelHasMoreNext,
     addLog,
     connectToPeer,
     pingPeer,

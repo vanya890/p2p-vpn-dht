@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback } from 'react';
+import { useState, useRef, useEffect, useCallback, memo, useMemo } from 'react';
 import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign, Smile, Pin, Copy, Reply } from 'lucide-react';
 import type { ChannelMessage } from '../types';
 import EmojiPicker from './EmojiPicker';
@@ -91,7 +91,7 @@ function renderInlineFormatting(text: string) {
   return parts.length > 0 ? parts : text;
 }
 
-export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '', scrollPositions, scrollKey }: ChatAreaProps) {
+function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '', scrollPositions, scrollKey }: ChatAreaProps) {
   const [input, setInput] = useState('');
   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
   const [editingMsg, setEditingMsg] = useState<string | null>(null);
@@ -103,6 +103,11 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
   const typingTimerRef = useRef<number | undefined>(undefined);
 
   const containerRef = useRef<HTMLDivElement>(null);
+
+  const sortedMessages = useMemo(() => {
+    if (!messages) return [];
+    return [...messages].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
+  }, [messages]);
 
   useEffect(() => {
     if (scrollPositions && scrollKey) {
@@ -145,12 +150,12 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
     }
   };
 
-  const handleSend = () => {
+  const handleSend = useCallback(() => {
     const trimmed = input.trim();
     if (!trimmed) return;
     onSendMessage(trimmed);
     setInput('');
-  };
+  }, [input, onSendMessage]);
 
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -169,10 +174,10 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
     }
   };
 
-  const handleEditSave = (msgId: string) => {
+  const handleEditSave = useCallback((msgId: string) => {
     setEditingMsg(null);
     setEditText('');
-  };
+  }, []);
 
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-[#313338]">
@@ -234,7 +239,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
           </div>
         )}
 
-        {messages.map(msg => {
+        {sortedMessages.map(msg => {
           const color = getAvatarColor(msg.senderName);
           const isOwn = msg.senderName === 'User' || msg.sender === 'local';
           const isEditing = editingMsg === msg.id;
@@ -376,3 +381,5 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
     </div>
   );
 }
+
+export default memo(ChatArea);

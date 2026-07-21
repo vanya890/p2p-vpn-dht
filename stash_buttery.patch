@@ -1,0 +1,3930 @@
+diff --git a/P2pVpnDht/Bridge/ActionHandlers.cs b/P2pVpnDht/Bridge/ActionHandlers.cs
+index 460af1f..71330e6 100644
+--- a/P2pVpnDht/Bridge/ActionHandlers.cs
++++ b/P2pVpnDht/Bridge/ActionHandlers.cs
+@@ -51,7 +51,7 @@ public sealed class ActionHandlers
+             }
+             catch (Exception ex)
+             {
+-                _logger.LogError(ex, "Connect error");
++                _logger.LogError(ex, "Failed to connect to bootstrap peer at {Address}", address);
+             }
+         });
+         return JsonSerializer.Serialize(new { ok = true, message = $"Connecting to {address}" }, _jsonOptions);
+@@ -70,12 +70,14 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(text))
+             return GetCachedOrSerialize("no_text", new { error = "no text" });
+ 
++        string sanitizedText = InputSanitizer.SanitizeChatMessage(text);
++
+         _ = Task.Run(async () =>
+         {
+-            try { await _node.Chat!.SendAsync(text); }
+-            catch (Exception ex) { _logger.LogError(ex, "Chat send error"); }
++            try { await _node.Chat!.SendAsync(sanitizedText); }
++            catch (Exception ex) { _logger.LogError(ex, "Failed to send chat message: {Text}", sanitizedText); }
+         });
+-        return JsonSerializer.Serialize(new { ok = true, text }, _jsonOptions);
++        return JsonSerializer.Serialize(new { ok = true, text = sanitizedText }, _jsonOptions);
+     }
+ 
+     public string HandleShare(JsonElement root)
+@@ -84,12 +86,21 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(filePath))
+             return GetCachedOrSerialize("no_path", new { error = "no path" });
+ 
+-        _ = Task.Run(async () =>
++        try
+         {
+-            try { await _node.FileShare!.ShareFileAsync(filePath); }
+-            catch (Exception ex) { _logger.LogError(ex, "Share error"); }
+-        });
+-        return JsonSerializer.Serialize(new { ok = true, path = filePath }, _jsonOptions);
++            string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
++
++            _ = Task.Run(async () =>
++            {
++                try { await _node.FileShare!.ShareFileAsync(sanitizedPath); }
++                catch (Exception ex) { _logger.LogError(ex, "Failed to share file: {FilePath}", sanitizedPath); }
++            });
++            return JsonSerializer.Serialize(new { ok = true, path = sanitizedPath }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid file path: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleSendFile(JsonElement root)
+@@ -102,7 +113,7 @@ public sealed class ActionHandlers
+         _ = Task.Run(async () =>
+         {
+             try { await _node.FileShare!.SendFileAsync(ip, path); }
+-            catch (Exception ex) { _logger.LogError(ex, "Send file error"); }
++            catch (Exception ex) { _logger.LogError(ex, "Failed to send file to {Ip}: {FilePath}", ip, path); }
+         });
+         return JsonSerializer.Serialize(new { ok = true, ip, path }, _jsonOptions);
+     }
+@@ -116,7 +127,7 @@ public sealed class ActionHandlers
+         _ = Task.Run(async () =>
+         {
+             try { await _node.DisconnectPeerAsync(ip); }
+-            catch (Exception ex) { _logger.LogError(ex, "Disconnect error"); }
++            catch (Exception ex) { _logger.LogError(ex, "Failed to disconnect peer {Ip}", ip); }
+         });
+         return JsonSerializer.Serialize(new { ok = true, ip }, _jsonOptions);
+     }
+@@ -140,16 +151,25 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(name))
+             return GetCachedOrSerialize("name_required", new { error = "name required" });
+ 
+-        _ = Task.Run(async () =>
++        try
+         {
+-            try
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(name);
++
++            _ = Task.Run(async () =>
+             {
+-                _node.NetworkStore.Add(name);
+-                await _node.JoinNetworkAsync(name);
+-            }
+-            catch (Exception ex) { _logger.LogError(ex, "Join network error"); }
+-        });
+-        return JsonSerializer.Serialize(new { ok = true, name }, _jsonOptions);
++                try
++                {
++                    _node.NetworkStore.Add(sanitizedName);
++                    await _node.JoinNetworkAsync(sanitizedName);
++                }
++                catch (Exception ex) { _logger.LogError(ex, "Failed to join network: {Network}", sanitizedName); }
++            });
++            return JsonSerializer.Serialize(new { ok = true, name = sanitizedName }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid network name: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleCreateNetwork(JsonElement root)
+@@ -158,18 +178,27 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(name))
+             return GetCachedOrSerialize("name_required", new { error = "name required" });
+ 
+-        _ = Task.Run(async () =>
++        try
+         {
+-            try
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(name);
++
++            _ = Task.Run(async () =>
+             {
+-                _logger.LogInformation("Creating network: {Network}", name);
+-                _node.NetworkStore.Add(name);
+-                var targetId = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(name));
+-                await _node.Dht.FindNodeAsync(targetId, CancellationToken.None);
+-            }
+-            catch (Exception ex) { _logger.LogError(ex, "Create network error"); }
+-        });
+-        return JsonSerializer.Serialize(new { ok = true, name, virtualIp = _node.VirtualIp }, _jsonOptions);
++                try
++                {
++                    _logger.LogInformation("Creating network: {Network}", sanitizedName);
++                    _node.NetworkStore.Add(sanitizedName);
++                    var targetId = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sanitizedName));
++                    await _node.Dht.FindNodeAsync(targetId, CancellationToken.None);
++                }
++                catch (Exception ex) { _logger.LogError(ex, "Failed to create network: {Network}", sanitizedName); }
++            });
++            return JsonSerializer.Serialize(new { ok = true, name = sanitizedName, virtualIp = _node.VirtualIp }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid network name: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleRemoveNetwork(JsonElement root)
+@@ -178,16 +207,32 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(name))
+             return GetCachedOrSerialize("name_required", new { error = "name required" });
+ 
+-        _node.NetworkStore.Remove(name);
+-        _logger.LogInformation("Removed network: {Network}", name);
+-        return JsonSerializer.Serialize(new { ok = true, name }, _jsonOptions);
++        try
++        {
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(name);
++            _node.NetworkStore.Remove(sanitizedName);
++            _logger.LogInformation("Removed network: {Network}", sanitizedName);
++            return JsonSerializer.Serialize(new { ok = true, name = sanitizedName }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid network name: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleGetChannels(JsonElement root)
+     {
+         var network = root.TryGetProperty("network", out var n) ? n.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+-        var channels = _node.ChannelStore.GetChannels(network);
+-        return JsonSerializer.Serialize(new { channels = channels.Select(c => new { c.Id, c.Name, c.Type, c.CreatedAt }) }, _jsonOptions);
++        try
++        {
++            string sanitizedNameetwork = InputSanitizer.SanitizeNetworkName(network);
++            var channels = _node.ChannelStore.GetChannels(sanitizedNameetwork);
++            return JsonSerializer.Serialize(new { channels = channels.Select(c => new { c.Id, c.Name, c.Type, c.CreatedAt }) }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid network name: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleCreateChannel(JsonElement root)
+@@ -196,9 +241,18 @@ public sealed class ActionHandlers
+         var type = root.TryGetProperty("type", out var tEl) ? tEl.GetString() ?? "text" : "text";
+         var network = root.TryGetProperty("network", out var netEl) ? netEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+         if (string.IsNullOrEmpty(name)) return _staticJsonCache["name_required"];
+-        var ch = _node.ChannelStore.CreateChannel(network, name, type);
+-        _ = _broadcastEventAsync("channel_created", new { ch.Id, ch.Name, ch.Type, network });
+-        return JsonSerializer.Serialize(new { ok = true, ch.Id, ch.Name, ch.Type }, _jsonOptions);
++        try
++        {
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(name);
++            string sanitizedNameetwork = InputSanitizer.SanitizeNetworkName(network);
++            var ch = _node.ChannelStore.CreateChannel(sanitizedNameetwork, sanitizedName, type);
++            _ = _broadcastEventAsync("channel_created", new { ch.Id, ch.Name = sanitizedName, ch.Type, network = sanitizedNameetwork });
++            return JsonSerializer.Serialize(new { ok = true, ch.Id, ch.Name = sanitizedName, ch.Type }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid name: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleDeleteChannel(JsonElement root)
+@@ -206,9 +260,18 @@ public sealed class ActionHandlers
+         var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
+         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
+         if (string.IsNullOrEmpty(channelId)) return _staticJsonCache["name_required"];
+-        var ok = _node.ChannelStore.DeleteChannel(network, channelId);
+-        if (ok) _ = _broadcastEventAsync("channel_deleted", new { channelId, network });
+-        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
++        try
++        {
++            string sanitizedNameetwork = InputSanitizer.SanitizeNetworkName(network);
++            string sanitizedChannelId = InputSanitizer.SanitizeNetworkName(channelId);
++            var ok = _node.ChannelStore.DeleteChannel(sanitizedNameetwork, sanitizedChannelId);
++            if (ok) _ = _broadcastEventAsync("channel_deleted", new { channelId = sanitizedChannelId, network = sanitizedNameetwork });
++            return JsonSerializer.Serialize(new { ok }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid channel ID: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleGetMessages(JsonElement root)
+@@ -216,9 +279,28 @@ public sealed class ActionHandlers
+         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() : null;
+         if (channelId == null) channelId = root.TryGetProperty("channel", out var chEl) ? chEl.GetString() ?? "general" : "general";
+         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
+-        var messages = _node.ChannelStore.GetMessages(channelId, limit);
++        var cursor = root.TryGetProperty("cursor", out var curEl) ? curEl.GetString() : null;
++        var direction = root.TryGetProperty("direction", out var dirEl) ? dirEl.GetString() ?? "backward" : "backward";
++        
++        ChannelMessagesResult result;
++        if (direction == "forward")
++            result = _node.ChannelStore.GetMessagesForward(channelId, limit, cursor);
++        else
++            result = _node.ChannelStore.GetMessages(channelId, limit, cursor);
++        
+         _node.ChannelStore.MarkAsRead(channelId);
+-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, m.IsEdited, m.IsPinned, m.ReplyToId, Reactions = m.Reactions }) }, _jsonOptions);
++        
++        var messages = result.Messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp, m.IsEdited, m.IsPinned, m.ReplyToId, Reactions = m.Reactions });
++        
++        return JsonSerializer.Serialize(new { 
++            messages = messages,
++            pagination = new { 
++                hasPrev = result.HasPrevious, 
++                hasNext = result.HasNext, 
++                firstCursor = result.FirstCursor, 
++                lastCursor = result.LastCursor 
++            } 
++        }, _jsonOptions);
+     }
+ 
+     public string HandleSendMessage(JsonElement root)
+@@ -227,26 +309,36 @@ public sealed class ActionHandlers
+         var text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
+         if (string.IsNullOrEmpty(text)) return _staticJsonCache["no_text"];
+ 
+-        var msg = new P2pVpnDht.Core.ChannelMessage
++        try
+         {
+-            ChannelId = channelId,
+-            SenderIp = _node.VirtualIp,
+-            SenderName = "You",
+-            Text = text
+-        };
+-        _node.ChannelStore.AddMessage(channelId, msg);
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(channelId);
++            string sanitizedText = InputSanitizer.SanitizeChatMessage(text);
+ 
+-        if (_node.Chat != null)
+-        {
++            var msg = new P2pVpnDht.Core.ChannelMessage
++            {
++                ChannelId = sanitizedName,
++                SenderIp = _node.VirtualIp,
++                SenderName = "You",
++                Text = sanitizedText
++            };
++            _node.ChannelStore.AddMessage(sanitizedName, msg);
++
++            if (_node.Chat != null)
++            {
+             _ = Task.Run(async () =>
+             {
+-                try { await _node.Chat.SendAsync($"[{channelId}] {text}"); }
+-                catch (Exception ex) { _logger.LogError(ex, "Channel message send error"); }
++                try { await _node.Chat.SendAsync($"[{sanitizedName}] {sanitizedText}"); }
++                catch (Exception ex) { _logger.LogError(ex, "Failed to send channel message to channel {Channel}", sanitizedName); }
+             });
+-        }
++            }
+ 
+-        _ = _broadcastEventAsync("channel_message", new { msg.Id, msg.ChannelId, msg.SenderIp, msg.SenderName, msg.Text, msg.Timestamp });
+-        return JsonSerializer.Serialize(new { ok = true, msg.Id }, _jsonOptions);
++            _ = _broadcastEventAsync("channel_message", new { msg.Id, msg.ChannelId = sanitizedName, msg.SenderIp, msg.SenderName, Text = msg.Text, msg.Timestamp });
++            return JsonSerializer.Serialize(new { ok = true, msg.Id }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid input: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleGenerateInvite(JsonElement root)
+@@ -274,20 +366,20 @@ public sealed class ActionHandlers
+             if (data == null) return _staticJsonCache["no_path"];
+             var parsed = InviteFile.Parse(data);
+             if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
+-            _ = Task.Run(async () =>
++        _ = Task.Run(async () =>
++        {
++            try
+             {
+-                try
++                _node.NetworkStore.Add(parsed.Value.Network);
++                var parts = parsed.Value.Endpoint.Split(':');
++                if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                 {
+-                    _node.NetworkStore.Add(parsed.Value.Network);
+-                    var parts = parsed.Value.Endpoint.Split(':');
+-                    if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+-                    {
+-                        var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
+-                        await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+-                    }
++                    var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
++                    await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                 }
+-                catch (Exception ex) { _logger.LogError(ex, "Import invite error"); }
+-            });
++            }
++            catch (Exception ex) { _logger.LogError(ex, "Failed to import invite from file: {FilePath}", filePath); }
++        });
+             return JsonSerializer.Serialize(new { ok = true, parsed.Value.Network, parsed.Value.Endpoint }, _jsonOptions);
+         }
+ 
+@@ -328,7 +420,7 @@ public sealed class ActionHandlers
+                         await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                     }
+                 }
+-                catch (Exception ex) { _logger.LogError(ex, "Import code error"); }
++                catch (Exception ex) { _logger.LogError(ex, "Failed to import invite code: {Code}", code); }
+             });
+             return JsonSerializer.Serialize(new { ok = true, network, endpoint }, _jsonOptions);
+         }
+@@ -367,29 +459,38 @@ public sealed class ActionHandlers
+         if (_node.ContactStore.IsBlocked(targetIp))
+             return JsonSerializer.Serialize(new { error = "User is blocked" }, _jsonOptions);
+ 
+-        var dm = new DirectMessage
++        try
+         {
+-            SenderIp = _node.VirtualIp,
+-            SenderNodeId = _node.NodeIdHex,
+-            SenderName = _node.ContactStore.MyProfile.DisplayName,
+-            ReceiverIp = targetIp,
+-            Text = text
+-        };
+-        _node.ChannelStore.AddDirectMessage(dm);
++            string sanitizedText = InputSanitizer.SanitizeChatMessage(text);
+ 
+-        var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == targetIp);
+-        if (targetConn != null)
++            var dm = new DirectMessage
++            {
++                SenderIp = _node.VirtualIp,
++                SenderNodeId = _node.NodeIdHex,
++                SenderName = _node.ContactStore.MyProfile.DisplayName,
++                ReceiverIp = targetIp,
++                Text = sanitizedText
++            };
++            _node.ChannelStore.AddDirectMessage(dm);
++
++            var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == targetIp);
++            if (targetConn != null)
++            {
++                var msgBytes = System.Text.Encoding.UTF8.GetBytes(sanitizedText);
++                var packet = new byte[1 + 1 + msgBytes.Length];
++                packet[0] = 0x04;
++                packet[1] = 0x01;
++                msgBytes.CopyTo(packet, 2);
++                _ = _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet);
++            }
++
++            _ = _broadcastEventAsync("dm_message", new { dm.Id, dm.SenderIp, dm.SenderName, dm.ReceiverIp, dm.Text = dm.Text, dm.Timestamp });
++            return JsonSerializer.Serialize(new { ok = true, dm.Id }, _jsonOptions);
++        }
++        catch (Exception ex)
+         {
+-            var msgBytes = System.Text.Encoding.UTF8.GetBytes(text);
+-            var packet = new byte[1 + 1 + msgBytes.Length];
+-            packet[0] = 0x04;
+-            packet[1] = 0x01;
+-            msgBytes.CopyTo(packet, 2);
+-            _ = _node.SendMessageToPeerAsync(targetConn.Record.Endpoint, packet);
++            return JsonSerializer.Serialize(new { error = "Invalid message: " + ex.Message }, _jsonOptions);
+         }
+-
+-        _ = _broadcastEventAsync("dm_message", new { dm.Id, dm.SenderIp, dm.SenderName, dm.ReceiverIp, dm.Text, dm.Timestamp });
+-        return JsonSerializer.Serialize(new { ok = true, dm.Id }, _jsonOptions);
+     }
+ 
+     public string HandleGetDm(JsonElement root)
+@@ -397,13 +498,31 @@ public sealed class ActionHandlers
+         var otherIp = root.TryGetProperty("otherIp", out var oEl) ? oEl.GetString() : null;
+         if (otherIp == null) otherIp = root.TryGetProperty("peerId", out var pEl) ? pEl.GetString() ?? "" : "";
+         var limit = root.TryGetProperty("limit", out var lEl) ? lEl.GetInt32() : 50;
++        var cursor = root.TryGetProperty("cursor", out var curEl) ? curEl.GetString() : null;
++        var direction = root.TryGetProperty("direction", out var dirEl) ? dirEl.GetString() ?? "backward" : "backward";
++        
+         if (string.IsNullOrEmpty(otherIp))
+             return JsonSerializer.Serialize(new { error = "otherIp required" }, _jsonOptions);
+ 
+-        var messages = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit);
++        DirectMessagesResult result;
++        if (direction == "forward")
++            result = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit, cursor);
++        else
++            result = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit, cursor);
++        
+         _node.ChannelStore.MarkDmAsRead(otherIp);
+         var dmChannel = $"dm-{otherIp}";
+-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = dmChannel, sender = m.SenderIp, senderName = m.SenderName, text = m.Text, timestamp = m.Timestamp, isDM = true }) }, _jsonOptions);
++        var messages = result.Messages.Select(m => new { m.Id, channel = dmChannel, sender = m.SenderIp, senderName = m.SenderName, text = m.Text, timestamp = m.Timestamp, isDM = true });
++        
++        return JsonSerializer.Serialize(new { 
++            messages = messages,
++            pagination = new { 
++                hasPrev = result.HasPrevious, 
++                hasNext = result.HasNext, 
++                firstCursor = result.FirstCursor, 
++                lastCursor = result.LastCursor 
++            } 
++        }, _jsonOptions);
+     }
+ 
+     public string HandleInviteChannel(JsonElement root)
+@@ -433,7 +552,7 @@ public sealed class ActionHandlers
+         _ = Task.Run(async () =>
+         {
+             try { await _node.FileShare!.SendFileAsync(ip, path); }
+-            catch (Exception ex) { _logger.LogError(ex, "Send file to peer error"); }
++            catch (Exception ex) { _logger.LogError(ex, "Failed to send file to peer {Ip}: {FilePath}", ip, path); }
+         });
+         return JsonSerializer.Serialize(new { ok = true, ip, path }, _jsonOptions);
+     }
+@@ -485,9 +604,19 @@ public sealed class ActionHandlers
+         var text = root.TryGetProperty("text", out var tEl) ? tEl.GetString() ?? "" : "";
+         if (string.IsNullOrEmpty(messageId) || string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(text))
+             return JsonSerializer.Serialize(new { error = "messageId, channelId, and text required" }, _jsonOptions);
+-        _node.ChannelStore.EditMessage(channelId, messageId, text);
+-        _ = _broadcastEventAsync("message_edited", new { messageId, channelId, text });
+-        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
++
++        try
++        {
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(channelId);
++            string sanitizedText = InputSanitizer.SanitizeChatMessage(text);
++            _node.ChannelStore.EditMessage(sanitizedName, messageId, sanitizedText);
++            _ = _broadcastEventAsync("message_edited", new { messageId, channelId = sanitizedName, text = sanitizedText });
++            return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { error = "Invalid input: " + ex.Message }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleDeleteMessage(JsonElement root)
+@@ -527,8 +656,17 @@ public sealed class ActionHandlers
+         if (string.IsNullOrEmpty(query) || query.Length < 2)
+             return JsonSerializer.Serialize(new { messages = Array.Empty<object>() }, _jsonOptions);
+ 
+-        var messages = _node.ChannelStore.SearchMessages(_node.Config.NetworkName, query, limit);
+-        return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
++        try
++        {
++            string sanitizedName = InputSanitizer.SanitizeNetworkName(_node.Config.NetworkName);
++            string sanitizedQuery = InputSanitizer.SanitizeChatMessage(query);
++            var messages = _node.ChannelStore.SearchMessages(sanitizedName, sanitizedQuery, limit);
++            return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = m.ChannelId, m.SenderIp, m.SenderName, m.Text, m.Timestamp }) }, _jsonOptions);
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializer.Serialize(new { messages = Array.Empty<object>() }, _jsonOptions);
++        }
+     }
+ 
+     public string HandleAddReaction(JsonElement root)
+diff --git a/P2pVpnDht/Bridge/UiBridge.cs b/P2pVpnDht/Bridge/UiBridge.cs
+index 008220e..8f92f1a 100644
+--- a/P2pVpnDht/Bridge/UiBridge.cs
++++ b/P2pVpnDht/Bridge/UiBridge.cs
+@@ -1,6 +1,7 @@
+ using System.Collections.Concurrent;
+ using System.Net;
+ using System.Net.WebSockets;
++using System.Security.Cryptography;
+ using System.Text;
+ using System.Text.Json;
+ using Microsoft.Extensions.Logging;
+@@ -26,6 +27,9 @@ public sealed class UiBridge : IDisposable
+     private readonly DataProviders _dataProviders;
+     private CancellationTokenSource? _cts;
+ 
++    private readonly string _authToken;
++    private readonly ConcurrentDictionary<string, bool> _authenticatedClients = new();
++
+     public UiBridge(Node node, int port, ILogger logger)
+     {
+         _node = node;
+@@ -36,6 +40,10 @@ public sealed class UiBridge : IDisposable
+         _jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+         CacheStaticResponses();
+ 
++        var randomBytes = new byte[32];
++        RandomNumberGenerator.Fill(randomBytes);
++        _authToken = Convert.ToHexString(randomBytes).ToLower();
++
+         _dataProviders = new DataProviders(node, _jsonOptions);
+         _actionHandlers = new ActionHandlers(node, logger, _jsonOptions, _staticJsonCache, BroadcastEventAsync, _dataProviders);
+     }
+@@ -79,7 +87,10 @@ public sealed class UiBridge : IDisposable
+             {
+                 try { await Task.Delay(Constants.StatsBroadcastIntervalMs, _cts.Token); BroadcastStats(); }
+                 catch (OperationCanceledException) { break; }
+-                catch { }
++                catch (Exception ex)
++                {
++                    _logger.LogWarning(ex, "Error in stats broadcast loop");
++                }
+             }
+         }, ct);
+ 
+@@ -114,6 +125,7 @@ public sealed class UiBridge : IDisposable
+ 
+     private async Task HandleClientAsync(WebSocket ws, CancellationToken ct)
+     {
++        _authenticatedClients[ws.Id.ToString()] = false;
+         lock (_clientsLock)
+             _clients.Add(ws);
+ 
+@@ -129,7 +141,7 @@ public sealed class UiBridge : IDisposable
+                 if (result.MessageType == WebSocketMessageType.Text)
+                 {
+                     var message = Encoding.UTF8.GetString(buffer, 0, result.Count);
+-                    var response = ProcessMessage(message);
++                    var response = ProcessMessage(message, ws);
+                     if (response != null)
+                     {
+                         var bytes = Encoding.UTF8.GetBytes(response);
+@@ -138,12 +150,16 @@ public sealed class UiBridge : IDisposable
+                 }
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "WebSocket client handler error");
++        }
+         finally
+         {
++            _authenticatedClients.TryRemove(ws.Id.ToString(), out _);
+             lock (_clientsLock)
+                 _clients.Remove(ws);
+-            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
++            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch (Exception ex) { _logger.LogWarning(ex, "Failed to close WebSocket"); }
+         }
+     }
+ 
+@@ -153,6 +169,17 @@ public sealed class UiBridge : IDisposable
+ 
+         if (path.StartsWith("/api/"))
+         {
++            if (!ValidateAuthentication(context.Request))
++            {
++                context.Response.StatusCode = 401;
++                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
++                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
++                var bytes = Encoding.UTF8.GetBytes(json);
++                await context.Response.OutputStream.WriteAsync(bytes, ct);
++                context.Response.Close();
++                return;
++            }
++
+             object responseObj = path switch
+             {
+                 "/api/status" => _dataProviders.GetStatus(),
+@@ -180,6 +207,17 @@ public sealed class UiBridge : IDisposable
+ 
+         if (File.Exists(fullPath))
+         {
++            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
++            {
++                context.Response.StatusCode = 401;
++                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
++                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
++                var bytes = Encoding.UTF8.GetBytes(json);
++                await context.Response.OutputStream.WriteAsync(bytes, ct);
++                context.Response.Close();
++                return;
++            }
++
+             var contentType = StaticFileHelper.GetContentType(fullPath);
+ 
+             var fileBytes = await File.ReadAllBytesAsync(fullPath, ct);
+@@ -191,6 +229,17 @@ public sealed class UiBridge : IDisposable
+         }
+         else
+         {
++            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
++            {
++                context.Response.StatusCode = 401;
++                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
++                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
++                var bytes = Encoding.UTF8.GetBytes(json);
++                await context.Response.OutputStream.WriteAsync(bytes, ct);
++                context.Response.Close();
++                return;
++            }
++
+             var indexPath = Path.Combine(distDir, "index.html");
+             if (File.Exists(indexPath))
+             {
+@@ -210,7 +259,7 @@ public sealed class UiBridge : IDisposable
+         }
+     }
+ 
+-    private string? ProcessMessage(string message)
++    private string? ProcessMessage(string message, WebSocket ws)
+     {
+         try
+         {
+@@ -218,6 +267,23 @@ public sealed class UiBridge : IDisposable
+             var root = doc.RootElement;
+             var action = root.GetProperty("action").GetString() ?? "";
+ 
++            if (action == "authenticate")
++            {
++                var token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
++                if (token == _authToken)
++                {
++                    _authenticatedClients[ws.Id.ToString()] = true;
++                    return JsonSerializer.Serialize(new { ok = true, message = "Authenticated" }, _jsonOptions);
++                }
++                return JsonSerializer.Serialize(new { error = "Invalid token" }, _jsonOptions);
++            }
++
++            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.Id.ToString(), false);
++            if (!isWebSocketAuthenticated && action != "authenticate")
++            {
++                return JsonSerializer.Serialize(new { error = "Unauthorized. Please authenticate first." }, _jsonOptions);
++            }
++
+             return action switch
+             {
+                 "get_status" => JsonSerializer.Serialize(_dataProviders.GetStatus(), _jsonOptions),
+@@ -329,7 +395,136 @@ public sealed class UiBridge : IDisposable
+             await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
+         }
+         catch (OperationCanceledException) { }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to send WebSocket message");
++        }
++    }
++
++    private async Task ProcessMessageAsync(string message)
++    {
++        try
++        {
++            using var timeoutToken = new CancellationTokenSource(Constants.BroadcastWaitTimeoutMs);
++            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
++        }
++        catch (OperationCanceledException) { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to process WebSocket message");
++        }
++    }
++
++    public string AuthToken => _authToken;
++
++    private bool ValidateAuthentication(HttpListenerRequest request)
++    {
++        var token = request.Headers["X-Auth-Token"];
++        if (string.IsNullOrEmpty(token))
++            return false;
++
++        return token == _authToken;
++    }
++
++    private string? ProcessMessage(string message, WebSocket ws)
++    {
++        try
++        {
++            var doc = JsonDocument.Parse(message);
++            var root = doc.RootElement;
++            var action = root.GetProperty("action").GetString() ?? "";
++
++            if (action == "authenticate")
++            {
++                var token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
++                if (token == _authToken)
++                {
++                    _authenticatedClients[ws.Id.ToString()] = true;
++                    return JsonSerializer.Serialize(new { ok = true, message = "Authenticated" }, _jsonOptions);
++                }
++                return JsonSerializer.Serialize(new { error = "Invalid token" }, _jsonOptions);
++            }
++
++            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.Id.ToString(), false);
++            if (!isWebSocketAuthenticated && action != "authenticate")
++            {
++                return JsonSerializer.Serialize(new { error = "Unauthorized. Please authenticate first." }, _jsonOptions);
++            }
++
++            return action switch
++            {
++                "get_status" => JsonSerializer.Serialize(_dataProviders.GetStatus(), _jsonOptions),
++                "get_peers" => JsonSerializer.Serialize(_dataProviders.GetPeers(), _jsonOptions),
++                "get_config" => JsonSerializer.Serialize(_dataProviders.GetConfig(), _jsonOptions),
++                "get_dht" => JsonSerializer.Serialize(_dataProviders.GetDhtInfo(), _jsonOptions),
++                "get_stats" => JsonSerializer.Serialize(_dataProviders.GetStats(), _jsonOptions),
++                "get_networks" => JsonSerializer.Serialize(_dataProviders.GetKnownNetworks(), _jsonOptions),
++                "get_settings" => JsonSerializer.Serialize(_dataProviders.GetSettings(), _jsonOptions),
++                "get_dht_detail" => JsonSerializer.Serialize(_dataProviders.GetDhtDetail(), _jsonOptions),
++                "get_dm_conversations" => JsonSerializer.Serialize(_dataProviders.GetDmConversations(), _jsonOptions),
++                "get_invite_code" => _dataProviders.GetInviteCode(),
++                "get_network_health" => JsonSerializer.Serialize(_dataProviders.GetNetworkHealth(), _jsonOptions),
++                "get_unread" => JsonSerializer.Serialize(_dataProviders.GetUnread(), _jsonOptions),
++
++                "connect" => _actionHandlers.HandleConnect(root),
++                "ping" => _actionHandlers.HandlePing(root),
++                "chat" => _actionHandlers.HandleChat(root),
++                "share" => _actionHandlers.HandleShare(root),
++                "send_file" => _actionHandlers.HandleSendFile(root),
++                "disconnect" => _actionHandlers.HandleDisconnect(root),
++                "save_config" => _actionHandlers.HandleSaveConfig(root),
++                "join_network" => _actionHandlers.HandleJoinNetwork(root),
++                "create_network" => _actionHandlers.HandleCreateNetwork(root),
++                "remove_network" => _actionHandlers.HandleRemoveNetwork(root),
++                "get_channels" => _actionHandlers.HandleGetChannels(root),
++                "create_channel" => _actionHandlers.HandleCreateChannel(root),
++                "delete_channel" => _actionHandlers.HandleDeleteChannel(root),
++                "get_messages" => _actionHandlers.HandleGetMessages(root),
++                "send_message" => _actionHandlers.HandleSendMessage(root),
++                "generate_invite" => _actionHandlers.HandleGenerateInvite(root),
++                "import_invite" => _actionHandlers.HandleImportInvite(root),
++                "update_settings" => _actionHandlers.HandleUpdateSettings(root),
++                "send_dm" => _actionHandlers.HandleSendDm(root),
++                "get_dm" => _actionHandlers.HandleGetDm(root),
++                "invite_channel" => _actionHandlers.HandleInviteChannel(root),
++                "ping_peer" => _actionHandlers.HandlePingPeer(root),
++                "send_file_to_peer" => _actionHandlers.HandleSendFileToPeer(root),
++                "get_roles" => _actionHandlers.HandleGetRoles(root),
++                "promote_admin" => _actionHandlers.HandlePromoteAdmin(root),
++                "demote_admin" => _actionHandlers.HandleDemoteAdmin(root),
++                "kick_member" => _actionHandlers.HandleKickMember(root),
++                "edit_message" => _actionHandlers.HandleEditMessage(root),
++                "delete_message" => _actionHandlers.HandleDeleteMessage(root),
++                "typing_indicator" => _actionHandlers.HandleTypingIndicator(root),
++                "mark_read" => _actionHandlers.HandleMarkRead(root),
++                "search_messages" => _actionHandlers.HandleSearchMessages(root),
++                "add_reaction" => _actionHandlers.HandleAddReaction(root),
++                "remove_reaction" => _actionHandlers.HandleRemoveReaction(root),
++                "pin_message" => _actionHandlers.HandlePinMessage(root),
++                "unpin_message" => _actionHandlers.HandleUnpinMessage(root),
++                "get_pinned" => _actionHandlers.HandleGetPinned(root),
++                "get_transfers" => _actionHandlers.HandleGetTransfers(),
++                "backup_network" => _actionHandlers.HandleBackupNetwork(),
++                "restore_network" => _actionHandlers.HandleRestoreNetwork(root),
++                "block_user" => _actionHandlers.HandleBlockUser(root),
++                "unblock_user" => _actionHandlers.HandleUnblockUser(root),
++                "update_network" => _actionHandlers.HandleUpdateNetwork(root),
++                "get_contacts" => _actionHandlers.HandleGetContacts(root),
++                "add_friend" => _actionHandlers.HandleAddFriend(root),
++                "remove_friend" => _actionHandlers.HandleRemoveFriend(root),
++                "authenticate" => JsonSerializerSerialize(new { error = "Authentication action not allowed here" }, _jsonOptions),
++                _ => JsonSerializerSerialize(new { error = $"unknown action: {action}" }, _jsonOptions)
++            };
++        }
++        catch (Exception ex)
++        {
++            return JsonSerializerSerialize(new { error = ex.Message }, _jsonOptions);
++        }
++    }
++
++    private string JsonSerializerSerialize(object obj, JsonSerializerOptions options)
++    {
++        return JsonSerializer.Serialize(obj, options);
+     }
+ 
+     public void Dispose()
+@@ -342,7 +537,7 @@ public sealed class UiBridge : IDisposable
+         {
+             foreach (var ws in _clients)
+             {
+-                try { ws.Dispose(); } catch { }
++                try { ws.Dispose(); } catch (Exception ex) { _logger.LogWarning(ex, "Failed to dispose WebSocket client"); }
+             }
+             _clients.Clear();
+         }
+diff --git a/P2pVpnDht/Core/ChannelStore.cs b/P2pVpnDht/Core/ChannelStore.cs
+index aefdf29..9a2be93 100644
+--- a/P2pVpnDht/Core/ChannelStore.cs
++++ b/P2pVpnDht/Core/ChannelStore.cs
+@@ -57,8 +57,6 @@ public sealed class ChannelStore
+     private readonly ReaderWriterLockSlim _rwLock = new();
+     private const int MaxMessagesPerChannel = 500;
+     private const int MaxDirectMessages = 200;
+-    private const int MaxMessagesPerChannel = 500;
+-    private const int MaxDirectMessages = 200;
+ 
+     public IReadOnlyList<Channel> GetChannels(string networkName)
+     {
+@@ -162,27 +160,120 @@ public sealed class ChannelStore
+         _unreadCounts.AddOrUpdate(channelId, 1, (_, count) => count + 1);
+     }
+ 
+-    public IReadOnlyList<ChannelMessage> GetMessages(string channelId, int limit = 50)
++    public ChannelMessagesResult GetMessages(string channelId, int limit = 50, string? cursor = null)
+     {
+         if (!_channelMessages.TryGetValue(channelId, out var msgs))
+-            return Array.Empty<ChannelMessage>();
++            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
++        
++        var msgList = msgs.ToList();
++        var total = msgList.Count;
++        
++        if (total == 0)
++            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
++        
++        int startIndex;
++        int count;
++        
++        if (!string.IsNullOrEmpty(cursor))
++        {
++            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
++            if (cursorMsg != null)
++            {
++                var cursorIdx = msgList.IndexOf(cursorMsg);
++                if (cursorIdx > 0)
++                {
++                    startIndex = cursorIdx - 1;
++                    count = Math.Min(limit, startIndex + 1);
++                }
++                else
++                {
++                    startIndex = 0;
++                    count = Math.Min(limit, total);
++                }
++            }
++            else
++            {
++                startIndex = 0;
++                count = Math.Min(limit, total);
++            }
++        }
++        else
++        {
++            startIndex = Math.Max(0, total - limit);
++            count = Math.Min(limit, total);
++        }
++        
++        var result = new List<ChannelMessage>();
++        var seen = new HashSet<string>();
++        
++        for (var i = startIndex; i >= 0 && result.Count < count; i--)
++        {
++            var msg = msgList[i];
++            if (!msg.IsDeleted && seen.Add(msg.Id))
++                result.Add(msg);
++        }
++        
++        result.Reverse();
++        
++        var hasPrev = startIndex > 0;
++        var hasNext = startIndex + count < total;
++        var firstId = result.Count > 0 ? result[0].Id : null;
++        var lastId = result.Count > 0 ? result[^1].Id : null;
++        
++        return new ChannelMessagesResult(result, hasPrev, hasNext, firstId, lastId);
++    }
++    
++    public ChannelMessagesResult GetMessagesForward(string channelId, int limit = 50, string? cursor = null)
++    {
++        if (!_channelMessages.TryGetValue(channelId, out var msgs))
++            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
++        
+         var msgList = msgs.ToList();
+-        var count = Math.Min(limit, msgList.Count);
+-        if (count == 0) return Array.Empty<ChannelMessage>();
+-        var result = new ChannelMessage[count];
+-        var idx = 0;
+-        for (var i = msgList.Count - 1; i >= 0 && idx < count; i--)
++        var total = msgList.Count;
++        
++        if (total == 0)
++            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
++        
++        int startIndex;
++        int count;
++        
++        if (!string.IsNullOrEmpty(cursor))
+         {
+-            if (!msgList[i].IsDeleted)
+-                result[idx++] = msgList[i];
++            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
++            if (cursorMsg != null)
++            {
++                var cursorIdx = msgList.IndexOf(cursorMsg);
++                startIndex = cursorIdx + 1;
++                count = limit;
++            }
++            else
++            {
++                startIndex = 0;
++                count = Math.Min(limit, total);
++            }
+         }
+-        if (idx < count)
++        else
+         {
+-            var resized = new ChannelMessage[idx];
+-            Array.Copy(result, 0, resized, 0, idx);
+-            return resized;
++            startIndex = 0;
++            count = Math.Min(limit, total);
+         }
+-        return result;
++        
++        var result = new List<ChannelMessage>();
++        var seen = new HashSet<string>();
++        
++        for (var i = startIndex; i < msgList.Count && result.Count < count; i++)
++        {
++            var msg = msgList[i];
++            if (!msg.IsDeleted && seen.Add(msg.Id))
++                result.Add(msg);
++        }
++        
++        var hasPrev = startIndex > 0;
++        var hasNext = startIndex + count < total;
++        var firstId = result.Count > 0 ? result[0].Id : null;
++        var lastId = result.Count > 0 ? result[^1].Id : null;
++        
++        return new ChannelMessagesResult(result, hasPrev, hasNext, firstId, lastId);
+     }
+ 
+     public bool EditMessage(string channelId, string messageId, string newText)
+@@ -299,27 +390,68 @@ public sealed class ChannelStore
+         _unreadCounts.AddOrUpdate($"dm_{dm.SenderIp}", 1, (_, count) => count + 1);
+     }
+ 
+-    public IReadOnlyList<DirectMessage> GetDirectMessages(string ip1, string ip2, int limit = 50)
++    public DirectMessagesResult GetDirectMessages(string ip1, string ip2, int limit = 50, string? cursor = null)
+     {
+         var key = GetDmKey(ip1, ip2);
+         if (!_directMessages.TryGetValue(key, out var msgs))
+-            return Array.Empty<DirectMessage>();
++            return new DirectMessagesResult(Array.Empty<DirectMessage>(), false, false, null, null);
++        
+         var msgList = msgs.ToList();
+-        var count = Math.Min(limit, msgList.Count);
+-        if (count == 0) return Array.Empty<DirectMessage>();
+-        var result = new DirectMessage[count];
+-        var idx = 0;
+-        for (var i = msgList.Count - 1; i >= 0 && idx < count; i--)
++        var total = msgList.Count;
++        
++        if (total == 0)
++            return new DirectMessagesResult(Array.Empty<DirectMessage>(), false, false, null, null);
++        
++        int startIndex;
++        int count;
++        
++        if (!string.IsNullOrEmpty(cursor))
++        {
++            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
++            if (cursorMsg != null)
++            {
++                var cursorIdx = msgList.IndexOf(cursorMsg);
++                if (cursorIdx > 0)
++                {
++                    startIndex = cursorIdx - 1;
++                    count = Math.Min(limit, startIndex + 1);
++                }
++                else
++                {
++                    startIndex = 0;
++                    count = Math.Min(limit, total);
++                }
++            }
++            else
++            {
++                startIndex = 0;
++                count = Math.Min(limit, total);
++            }
++        }
++        else
+         {
+-            result[idx++] = msgList[i];
++            startIndex = Math.Max(0, total - limit);
++            count = Math.Min(limit, total);
+         }
+-        if (idx < count)
++        
++        var result = new List<DirectMessage>();
++        var seen = new HashSet<string>();
++        
++        for (var i = startIndex; i >= 0 && result.Count < count; i--)
+         {
+-            var resized = new DirectMessage[idx];
+-            Array.Copy(result, 0, resized, 0, idx);
+-            return resized;
++            var msg = msgList[i];
++            if (seen.Add(msg.Id))
++                result.Add(msg);
+         }
+-        return result;
++        
++        result.Reverse();
++        
++        var hasPrev = startIndex > 0;
++        var hasNext = startIndex + count < total;
++        var firstId = result.Count > 0 ? result[0].Id : null;
++        var lastId = result.Count > 0 ? result[^1].Id : null;
++        
++        return new DirectMessagesResult(result, hasPrev, hasNext, firstId, lastId);
+     }
+ 
+     public IReadOnlyList<string> GetDmConversations(string myIp)
+@@ -358,6 +490,53 @@ public sealed class ChannelStore
+         foreach (var ch in _networkChannels[networkName])
+             _channelMessages.TryAdd(ch.Id, new ConcurrentBag<ChannelMessage>());
+     }
++}
++
++public sealed class ChannelMessagesResult
++{
++    public IReadOnlyList<ChannelMessage> Messages { get; init; }
++    public bool HasPrevious { get; init; }
++    public bool HasNext { get; init; }
++    public string? FirstCursor { get; init; }
++    public string? LastCursor { get; init; }
++    
++    public ChannelMessagesResult(
++        IReadOnlyList<ChannelMessage> messages,
++        bool hasPrevious,
++        bool hasNext,
++        string? firstCursor,
++        string? lastCursor)
++    {
++        Messages = messages;
++        HasPrevious = hasPrevious;
++        HasNext = hasNext;
++        FirstCursor = firstCursor;
++        LastCursor = lastCursor;
++    }
++}
++
++public sealed class DirectMessagesResult
++{
++    public IReadOnlyList<DirectMessage> Messages { get; init; }
++    public bool HasPrevious { get; init; }
++    public bool HasNext { get; init; }
++    public string? FirstCursor { get; init; }
++    public string? LastCursor { get; init; }
++    
++    public DirectMessagesResult(
++        IReadOnlyList<DirectMessage> messages,
++        bool hasPrevious,
++        bool hasNext,
++        string? firstCursor,
++        string? lastCursor)
++    {
++        Messages = messages;
++        HasPrevious = hasPrevious;
++        HasNext = hasNext;
++        FirstCursor = firstCursor;
++        LastCursor = lastCursor;
++    }
++}
+ 
+     public void IncrementUnread(string channelId, string excludeSenderIp)
+     {
+@@ -396,11 +575,13 @@ public sealed class ChannelStore
+ 
+     public List<ChannelMessage> SearchMessages(string networkName, string query, int limit = 50)
+     {
+-        lock (_lock)
++        try
+         {
+-            var results = new List<ChannelMessage>();
+-            if (!_networkChannels.ContainsKey(networkName)) return results;
+-            var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
++            lock (_lock)
++            {
++                var results = new List<ChannelMessage>();
++                if (!_networkChannels.ContainsKey(networkName)) return results;
++                var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
+             
+             foreach (var kvp in _channelMessages)
+             {
+@@ -424,5 +605,55 @@ public sealed class ChannelStore
+                 results.RemoveRange(limit, results.Count - limit);
+             return results;
+         }
++        catch (Exception ex)
++        {
++            return new List<ChannelMessage>();
++        }
++    }
++}
++
++public sealed class ChannelMessagesResult
++{
++    public IReadOnlyList<ChannelMessage> Messages { get; init; }
++    public bool HasPrevious { get; init; }
++    public bool HasNext { get; init; }
++    public string? FirstCursor { get; init; }
++    public string? LastCursor { get; init; }
++    
++    public ChannelMessagesResult(
++        IReadOnlyList<ChannelMessage> messages,
++        bool hasPrevious,
++        bool hasNext,
++        string? firstCursor,
++        string? lastCursor)
++    {
++        Messages = messages;
++        HasPrevious = hasPrevious;
++        HasNext = hasNext;
++        FirstCursor = firstCursor;
++        LastCursor = lastCursor;
++    }
++}
++
++public sealed class DirectMessagesResult
++{
++    public IReadOnlyList<DirectMessage> Messages { get; init; }
++    public bool HasPrevious { get; init; }
++    public bool HasNext { get; init; }
++    public string? FirstCursor { get; init; }
++    public string? LastCursor { get; init; }
++    
++    public DirectMessagesResult(
++        IReadOnlyList<DirectMessage> messages,
++        bool hasPrevious,
++        bool hasNext,
++        string? firstCursor,
++        string? lastCursor)
++    {
++        Messages = messages;
++        HasPrevious = hasPrevious;
++        HasNext = hasNext;
++        FirstCursor = firstCursor;
++        LastCursor = lastCursor;
+     }
+ }
+diff --git a/P2pVpnDht/Core/ContactStore.cs b/P2pVpnDht/Core/ContactStore.cs
+index 69e8f6c..b4bdf14 100644
+--- a/P2pVpnDht/Core/ContactStore.cs
++++ b/P2pVpnDht/Core/ContactStore.cs
+@@ -197,7 +197,10 @@ public sealed class ContactStore
+                 }
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to load contacts from {Path}", _path);
++        }
+     }
+ 
+     private void Save()
+@@ -208,7 +211,10 @@ public sealed class ContactStore
+             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+             System.IO.File.WriteAllText(_path, json);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to save contacts to {Path}", _path);
++        }
+     }
+ 
+     private sealed class ContactData
+diff --git a/P2pVpnDht/Core/NetworkStore.cs b/P2pVpnDht/Core/NetworkStore.cs
+index 6a331d1..69497cd 100644
+--- a/P2pVpnDht/Core/NetworkStore.cs
++++ b/P2pVpnDht/Core/NetworkStore.cs
+@@ -54,7 +54,11 @@ public sealed class NetworkStore
+                 _networks = JsonSerializer.Deserialize<List<string>>(json) ?? new();
+             }
+         }
+-        catch { _networks = new(); }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to load networks from {Path}", _path);
++            _networks = new();
++        }
+     }
+ 
+     private void Save()
+@@ -64,6 +68,9 @@ public sealed class NetworkStore
+             var json = JsonSerializer.Serialize(_networks, new JsonSerializerOptions { WriteIndented = true });
+             File.WriteAllText(_path, json);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to save networks to {Path}", _path);
++        }
+     }
+ }
+diff --git a/P2pVpnDht/Core/Node.cs b/P2pVpnDht/Core/Node.cs
+index 84feb51..015d51a 100644
+--- a/P2pVpnDht/Core/Node.cs
++++ b/P2pVpnDht/Core/Node.cs
+@@ -262,7 +262,7 @@ public sealed class Node : IAsyncDisposable
+     public async Task StopAsync()
+     {
+         _logger.LogInformation("Stopping node...");
+-        await _cts.CancelAsync();
++        _cts.Cancel();
+ 
+         if (_tun != null)
+             await _tun.StopAsync();
+@@ -367,7 +367,10 @@ public sealed class Node : IAsyncDisposable
+             Interlocked.Add(ref _bytesSent, data.Length);
+             Interlocked.Increment(ref _packetsSent);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to send data to peer {Endpoint}", conn.Record.Endpoint);
++        }
+     }
+ 
+     private async Task StartTunAdapter()
+@@ -651,7 +654,10 @@ public sealed class Node : IAsyncDisposable
+             _contactStore.GetOrCreateContact("", remoteKey);
+             _chatService?.HandleTypingIndicator(remoteKey, text);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to handle typing indicator from {Remote}", remote);
++        }
+     }
+ 
+     private void HandleEdit(IPEndPoint remote, byte[] payload)
+@@ -666,7 +672,10 @@ public sealed class Node : IAsyncDisposable
+             var newText = root.GetProperty("text").GetString() ?? "";
+             _channelStore.EditMessage(channelId, messageId, newText);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to handle message edit from {Remote}", remote);
++        }
+     }
+ 
+     private void HandleDelete(IPEndPoint remote, byte[] payload)
+@@ -680,7 +689,10 @@ public sealed class Node : IAsyncDisposable
+             var messageId = root.GetProperty("messageId").GetString() ?? "";
+             _channelStore.DeleteMessage(channelId, messageId);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Failed to handle message deletion from {Remote}", remote);
++        }
+     }
+ 
+     private void HandleNatPing(IPEndPoint remote, byte[] payload)
+@@ -691,7 +703,14 @@ public sealed class Node : IAsyncDisposable
+             var pong = new byte[1 + payload.Length];
+             pong[0] = Constants.MsgNatPong;
+             payload.CopyTo(pong, 1);
+-            try { await _transport.SendAsync(remote, pong, _cts.Token); } catch { }
++            try
++            {
++                await _transport.SendAsync(remote, pong, _cts.Token);
++            }
++            catch (Exception ex)
++            {
++                _logger.LogWarning(ex, "Failed to send NAT pong to {Remote}", remote);
++            }
+         });
+     }
+ 
+@@ -718,7 +737,7 @@ public sealed class Node : IAsyncDisposable
+             catch (Exception ex)
+             {
+                 _logger.LogError(ex, "DHT refresh error");
+-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
++                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying DHT refresh"); break; }
+             }
+         }
+     }
+@@ -730,8 +749,6 @@ public sealed class Node : IAsyncDisposable
+             try
+             {
+                 var knownPeers = _dht.GetKnownPeers().ToList();
+-                // Include our own record (with public key) so peers can initiate
+-                // handshakes back to us.
+                 knownPeers.Add(new NodeRecord
+                 {
+                     NodeId = _nodeId,
+@@ -745,7 +762,7 @@ public sealed class Node : IAsyncDisposable
+             catch (Exception ex)
+             {
+                 _logger.LogError(ex, "PEX broadcast error");
+-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
++                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying PEX broadcast"); break; }
+             }
+         }
+     }
+@@ -765,7 +782,7 @@ public sealed class Node : IAsyncDisposable
+             catch (Exception ex)
+             {
+                 _logger.LogDebug(ex, "Network discovery error");
+-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
++                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying network discovery"); break; }
+             }
+         }
+     }
+@@ -836,14 +853,17 @@ public sealed class Node : IAsyncDisposable
+                         pingData.CopyTo(packet, 1);
+                         await _transport.SendAsync(conn.Record.Endpoint, packet, _cts.Token);
+                     }
+-                    catch { }
++                    catch (Exception ex)
++                    {
++                        _logger.LogWarning(ex, "Failed to send QoS ping to peer {Endpoint}", conn.Record.Endpoint);
++                    }
+                 }
+             }
+             catch (OperationCanceledException) { break; }
+             catch (Exception ex)
+             {
+                 _logger.LogDebug(ex, "QoS monitor error");
+-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
++                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying QoS monitor"); break; }
+             }
+         }
+     }
+@@ -933,7 +953,7 @@ public sealed class Node : IAsyncDisposable
+             catch (Exception ex)
+             {
+                 _logger.LogError(ex, "Connection maintenance error");
+-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
++                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying connection maintenance"); break; }
+             }
+         }
+     }
+@@ -974,13 +994,13 @@ public sealed class Node : IAsyncDisposable
+             await InitiateHandshakeAsync(peer.Endpoint, peer.PublicKey, _cts.Token);
+             conn.HandshakeRetries = 0;
+         }
+-        catch
++        catch (Exception ex)
+         {
+             conn.HandshakeRetries++;
+             var delay = Math.Min(1000 * (int)Math.Pow(2, conn.HandshakeRetries - 1), 30000);
+-            _logger.LogDebug("Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
++            _logger.LogDebug(ex, "Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
+                 conn.HandshakeRetries, conn.MaxHandshakeRetries, peerKey[..8], delay);
+-            try { await Task.Delay(delay, _cts.Token); } catch { }
++            try { await Task.Delay(delay, _cts.Token); } catch (OperationCanceledException) { } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying handshake for {Peer}", peerKey[..8]); }
+             if (conn.HandshakeRetries < conn.MaxHandshakeRetries)
+                 _ = Task.Run(() => TryInitHandshake(peer), _cts.Token);
+         }
+diff --git a/P2pVpnDht/Core/PersistentConfig.cs b/P2pVpnDht/Core/PersistentConfig.cs
+index 0a09503..c7b9ec0 100644
+--- a/P2pVpnDht/Core/PersistentConfig.cs
++++ b/P2pVpnDht/Core/PersistentConfig.cs
+@@ -57,7 +57,10 @@ public static class PersistentConfig
+                 };
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to load persistent config from {Path}", _path);
++        }
+ 
+         return new Config
+         {
+diff --git a/P2pVpnDht/Core/RateLimiter.cs b/P2pVpnDht/Core/RateLimiter.cs
+index 86d5d29..507cc66 100644
+--- a/P2pVpnDht/Core/RateLimiter.cs
++++ b/P2pVpnDht/Core/RateLimiter.cs
+@@ -48,7 +48,10 @@ public sealed class RateLimiter : IDisposable
+                     _buckets.TryRemove(key, out _);
+                 await Task.Delay(_cleanupIntervalMs);
+             }
+-            catch { }
++            catch (Exception ex)
++            {
++                _logger.LogWarning(ex, "Error in rate limiter cleanup loop");
++            }
+         }
+     }
+ 
+diff --git a/P2pVpnDht/Core/RoleStore.cs b/P2pVpnDht/Core/RoleStore.cs
+index 5d23b8c..75a07f7 100644
+--- a/P2pVpnDht/Core/RoleStore.cs
++++ b/P2pVpnDht/Core/RoleStore.cs
+@@ -144,7 +144,10 @@ public sealed class RoleStore
+                 }
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to load roles from {Path}", _path);
++        }
+     }
+ 
+     private void Save()
+@@ -155,6 +158,9 @@ public sealed class RoleStore
+             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
+             File.WriteAllText(_path, json);
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to save roles to {Path}", _path);
++        }
+     }
+ }
+diff --git a/P2pVpnDht/Logging/FileLoggerProvider.cs b/P2pVpnDht/Logging/FileLoggerProvider.cs
+index db1c9bf..9e06fb3 100644
+--- a/P2pVpnDht/Logging/FileLoggerProvider.cs
++++ b/P2pVpnDht/Logging/FileLoggerProvider.cs
+@@ -49,7 +49,10 @@ public sealed class FileLoggerProvider : ILoggerProvider
+                     File.Delete(file);
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger?.LogWarning(ex, "Failed to cleanup old log files");
++        }
+     }
+ }
+ 
+diff --git a/P2pVpnDht/LogsWindow.xaml.cs b/P2pVpnDht/LogsWindow.xaml.cs
+index ba7e1df..ec5079d 100644
+--- a/P2pVpnDht/LogsWindow.xaml.cs
++++ b/P2pVpnDht/LogsWindow.xaml.cs
+@@ -23,7 +23,10 @@ public partial class LogsWindow : Window
+                 _logEntries.AddRange(lines);
+                 UpdateDisplay();
+             }
+-            catch { }
++            catch (Exception ex)
++            {
++                _logger?.LogWarning(ex, "Failed to load log file: {Path}", logPath);
++            }
+         }
+         else
+         {
+@@ -49,7 +52,7 @@ public partial class LogsWindow : Window
+         var logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "logs", "p2pvpn.log");
+         if (File.Exists(logPath))
+         {
+-            try { File.Delete(logPath); } catch { }
++            try { File.Delete(logPath); } catch (Exception ex) { _logger?.LogWarning(ex, "Failed to delete log file: {Path}", logPath); }
+         }
+     }
+ 
+diff --git a/P2pVpnDht/MainWindow.xaml.cs b/P2pVpnDht/MainWindow.xaml.cs
+index 9d47505..9c89220 100644
+--- a/P2pVpnDht/MainWindow.xaml.cs
++++ b/P2pVpnDht/MainWindow.xaml.cs
+@@ -191,7 +191,10 @@ public partial class MainWindow : Window
+                         BootstrapBox.Text = bootstrap;
+                 }
+             }
+-            catch { }
++            catch (Exception ex)
++            {
++                _logger?.LogWarning(ex, "Failed to load main window settings");
++            }
+         }
+     }
+ 
+diff --git a/P2pVpnDht/Program.cs b/P2pVpnDht/Program.cs
+index 605e2bd..b2bdd8b 100644
+--- a/P2pVpnDht/Program.cs
++++ b/P2pVpnDht/Program.cs
+@@ -1,4 +1,3 @@
+-<<<<<<< HEAD
+ using System;
+ using System.Collections.Generic;
+ using System.Net;
+@@ -124,7 +123,158 @@ class Program
+             {
+                 try { await Task.Delay(5000, _cts.Token); _tray?.UpdateStatus(); }
+                 catch (OperationCanceledException) { break; }
+-                catch { }
++                catch (Exception ex)
++                {
++                    _logger.LogWarning(ex, "Error in tray status update loop");
++                }
++            }
++        });
++
++        Application.Run(guiForm);
++
++        _cts.Cancel();
++        _tray?.Dispose();
++        _bridge?.Dispose();
++        _node?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
++        _fileLogger?.Dispose();
++    }
++
++    static Config ParseArgs(string[] args)
++    {
++        string? networkName = null;
++        int? port = null;
++        var bootstrapPeers = new List<string>();
++        string? privateKeyHex = null;
++        bool debug = false;
++        bool useDefaults = false;
++
++        for (int i = 0; i < args.Length; i++)
++        {
++            switch (args[i])
++            {
++                case "--network":
++                case "-n":
++                    if (i + 1 < args.Length) networkName = args[++i];
++                    break;
++                case "--port":
++                case "-p":
++                    if (i + 1 < args.Length && int.TryParse(args[++i], out int p)) port = p;
++                    break;
++                case "--bootstrap":
++                case "-b":
++                    if (i + 1 < args.Length) bootstrapPeers.Add(args[++i]);
++                    break;
++                case "--key":
++                case "-k":
++                    if (i + 1 < args.Length) privateKeyHex = args[++i];
++                    break;
++                case "--debug":
++                    debug = true;
++                    break;
++                case "--defaults":
++                    useDefaults = true;
++                    break;
++            }
++        }
++
++        Config config;
++        if (useDefaults)
++        {
++            config = new Config
++            {
++                NetworkName = networkName ?? "default",
++                UdpPort = port ?? 9876,
++                BootstrapPeers = bootstrapPeers,
++                PrivateKeyHex = privateKeyHex,
++                DebugLogging = debug,
++                Mtu = 1400,
++                DhtRefreshIntervalSec = 30,
++                PexIntervalSec = 15,
++                DhtTimeoutMs = 3000
++            };
++        }
++        else
++        {
++            config = PersistentConfig.Load();
++            if (networkName != null) config = config with { NetworkName = networkName };
++            if (port != null) config = config with { UdpPort = port.Value };
++            if (bootstrapPeers.Count > 0) config = config with { BootstrapPeers = bootstrapPeers };
++            if (privateKeyHex != null) config = config with { PrivateKeyHex = privateKeyHex };
++            if (debug) config = config with { DebugLogging = true };
++        }
++        return config;
++    }
++}
++        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
++        {
++            MessageBox.Show($"Port {config.UdpPort} is already in use.\n\nTry a different port: --port <number>",
++                $"{Constants.AppName} — Port Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
++            _fileLogger?.Dispose();
++            return;
++        }
++        catch (Exception ex)
++        {
++            logger.LogError(ex, "Node start failed");
++            MessageBox.Show($"Failed to start network node:\n{ex.Message}\n\nCheck logs for details.",
++                $"{Constants.AppName} — Startup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
++        }
++
++        var bridgePort = Constants.DefaultUiBridgePort;
++
++        try
++        {
++            _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
++            _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
++            _node!.BroadcastEvent = (eventType, data) => _bridge.BroadcastEventAsync(eventType, data);
++        }
++        catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
++        {
++            logger.LogWarning("UI Bridge port {Port} busy, trying next port", bridgePort);
++            bridgePort++;
++            try
++            {
++                _bridge = new UiBridge(_node!, bridgePort, loggerFactory.CreateLogger<UiBridge>());
++                _bridge.StartAsync(_cts.Token).GetAwaiter().GetResult();
++            }
++            catch (Exception ex2)
++            {
++                logger.LogError(ex2, "UI Bridge failed on all ports");
++                MessageBox.Show($"Cannot start web interface.\n{ex2.Message}",
++                    $"{Constants.AppName} — Bridge Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
++            }
++        }
++        catch (Exception ex)
++        {
++            logger.LogError(ex, "UI Bridge failed");
++        }
++
++        // Persist the actual node identity so it survives restarts.
++        if (string.IsNullOrEmpty(config.PrivateKeyHex))
++        {
++            config = config with { PrivateKeyHex = _node!.Keys.PrivateKeyHex };
++            PersistentConfig.Save(config);
++        }
++        else
++        {
++            PersistentConfig.Save(config);
++        }
++
++        var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
++        guiForm.FormClosed += (_, _) => _cts.Cancel();
++
++        _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
++        _tray.OnExit += () => { guiForm.Close(); _cts.Cancel(); };
++
++        _ = Task.Run(async () =>
++        {
++            while (!_cts.IsCancellationRequested)
++            {
++                try { await Task.Delay(5000, _cts.Token); _tray?.UpdateStatus(); }
++                catch (OperationCanceledException) { break; }
++                catch (Exception ex)
++                {
++                    _logger.LogWarning(ex, "Error in tray status update loop");
++                }
+             }
+         });
+ 
+diff --git a/P2pVpnDht/SettingsWindow.xaml.cs b/P2pVpnDht/SettingsWindow.xaml.cs
+index 93d67e5..639c44d 100644
+--- a/P2pVpnDht/SettingsWindow.xaml.cs
++++ b/P2pVpnDht/SettingsWindow.xaml.cs
+@@ -31,7 +31,10 @@ public partial class SettingsWindow : Window
+             if (settings.TryGetValue("PexIntervalSec", out var pexInterval)) PexIntervalBox.Text = pexInterval;
+             if (settings.TryGetValue("DebugLogging", out var debug)) DebugLoggingBox.IsChecked = debug == "true";
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger?.LogWarning(ex, "Failed to load settings");
++        }
+     }
+ 
+     private void OnSaveClick(object sender, RoutedEventArgs e)
+diff --git a/P2pVpnDht/SystemTray/TrayIcon.cs b/P2pVpnDht/SystemTray/TrayIcon.cs
+index ae2d9e0..aeada16 100644
+--- a/P2pVpnDht/SystemTray/TrayIcon.cs
++++ b/P2pVpnDht/SystemTray/TrayIcon.cs
+@@ -47,7 +47,7 @@ public sealed class TrayIcon : IDisposable
+         copyIpItem.Click += (_, _) =>
+         {
+             try { System.Windows.Forms.Clipboard.SetText(_node.VirtualIp); }
+-            catch { }
++            catch (Exception ex) { _logger?.LogWarning(ex, "Failed to copy virtual IP to clipboard"); }
+         };
+         contextMenu.Items.Add(copyIpItem);
+ 
+@@ -55,7 +55,7 @@ public sealed class TrayIcon : IDisposable
+         copyIdItem.Click += (_, _) =>
+         {
+             try { System.Windows.Forms.Clipboard.SetText(_node.NodeIdHex); }
+-            catch { }
++            catch (Exception ex) { _logger?.LogWarning(ex, "Failed to copy node ID to clipboard"); }
+         };
+         contextMenu.Items.Add(copyIdItem);
+ 
+diff --git a/P2pVpnDht/Transport/LanDiscovery.cs b/P2pVpnDht/Transport/LanDiscovery.cs
+index cd8e8d5..8561647 100644
+--- a/P2pVpnDht/Transport/LanDiscovery.cs
++++ b/P2pVpnDht/Transport/LanDiscovery.cs
+@@ -55,7 +55,7 @@ public sealed class LanDiscovery : IDisposable
+             catch (Exception ex)
+             {
+                 _logger.LogDebug(ex, "LAN broadcast error");
+-                try { await Task.Delay(Constants.ErrorRetryDelayMs, ct); } catch { break; }
++                try { await Task.Delay(Constants.ErrorRetryDelayMs, ct); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying LAN broadcast"); break; }
+             }
+         }
+     }
+@@ -80,7 +80,10 @@ public sealed class LanDiscovery : IDisposable
+                 }
+             }
+             catch (OperationCanceledException) { break; }
+-            catch { }
++            catch (Exception ex)
++            {
++                _logger.LogWarning(ex, "Error receiving LAN discovery message");
++            }
+         }
+     }
+ 
+diff --git a/P2pVpnDht/Transport/NatTraversal.cs b/P2pVpnDht/Transport/NatTraversal.cs
+index 619e1ba..99da7a3 100644
+--- a/P2pVpnDht/Transport/NatTraversal.cs
++++ b/P2pVpnDht/Transport/NatTraversal.cs
+@@ -82,7 +82,10 @@ public sealed class StunClient : IDisposable
+                     await _udp.SendAsync(punchPacket, punchPacket.Length, target);
+                     sentCount++;
+                 }
+-                catch { }
++                catch (Exception ex)
++                {
++                    _logger.LogDebug(ex, "Failed to send hole punch packet to {Target}", target);
++                }
+             }
+ 
+             try
+@@ -102,7 +105,10 @@ public sealed class StunClient : IDisposable
+                     receivedCount++;
+                 }
+             }
+-            catch { }
++            catch (Exception ex)
++            {
++                _logger.LogDebug(ex, "Failed to receive hole punch response from {Target}", target);
++            }
+ 
+             await Task.Delay(Constants.HolePunchDelayMs, ct);
+         }
+diff --git a/P2pVpnDht/Transport/UdpTransport.cs b/P2pVpnDht/Transport/UdpTransport.cs
+index 7737218..06ce372 100644
+--- a/P2pVpnDht/Transport/UdpTransport.cs
++++ b/P2pVpnDht/Transport/UdpTransport.cs
+@@ -53,7 +53,7 @@ public sealed class UdpTransport : IDisposable
+                 catch (Exception ex)
+                 {
+                     _logger.LogError(ex, "UDP receive error");
+-                    try { await Task.Delay(100, ct); } catch { break; }
++                    try { await Task.Delay(100, ct); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying UDP receive"); break; }
+                 }
+             }
+         }, ct);
+diff --git a/P2pVpnDht/Tun/WintunAdapter.cs b/P2pVpnDht/Tun/WintunAdapter.cs
+index 7621a6f..17a3221 100644
+--- a/P2pVpnDht/Tun/WintunAdapter.cs
++++ b/P2pVpnDht/Tun/WintunAdapter.cs
+@@ -1,26 +1,13 @@
+ using System.Net;
+-<<<<<<< HEAD
+ using System.Runtime.InteropServices;
+ using Microsoft.Extensions.Logging;
+ using P2pVpnDht.Core;
+-using TunnelForge.WinTun;
+-using TunnelForge.WinTun.Structs;
+-=======
+-using System.Net.Sockets;
+-using System.Runtime.InteropServices;
+-using Microsoft.Extensions.Logging;
+->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+ 
+ namespace P2pVpnDht.Tun;
+ 
+ /// <summary>
+-<<<<<<< HEAD
+-/// Wintun TUN adapter using TunnelForge.WinTun managed wrapper.
++/// Wintun TUN adapter using P/Invoke to call Wintun native API.
+ /// Creates a virtual network interface for routing IP packets.
+-=======
+-/// Wintun виртуальный сетевой адаптер.
+-/// Создаёт TUN-интерфейс для маршрутизации IP-пакетов через P2P сеть.
+->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+ /// </summary>
+ public sealed class WintunAdapter : IDisposable
+ {
+@@ -30,26 +17,14 @@ public sealed class WintunAdapter : IDisposable
+     private readonly int _mtu;
+     private readonly ILogger _logger;
+ 
+-<<<<<<< HEAD
+     private IntPtr _adapterHandle = IntPtr.Zero;
+     private IntPtr _sessionHandle = IntPtr.Zero;
+-    private IntPtr _readWaitEvent = IntPtr.Zero;
+     private bool _disposed;
+     private CancellationTokenSource? _cts;
+     private Task? _receiveLoop;
+ 
+-    public Func<byte[], ValueTask>? OnPacketReceived { get; set; }
+-=======
+-    private IntPtr _session;
+-    private IntPtr _adapter;
+-    private bool _disposed;
+-    private CancellationTokenSource? _readCts;
+-    private Task? _readTask;
+-
+-    // Wintun DLL path
+     private const string WintunDllName = "wintun.dll";
+ 
+-    // Wintun native functions
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+     private static extern IntPtr WintunCreateAdapter(string name, string tunnelType, IntPtr guid);
+ 
+@@ -66,20 +41,19 @@ public sealed class WintunAdapter : IDisposable
+     private static extern void WintunEndSession(IntPtr session);
+ 
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+-    private static extern IntPtr WintunReceivePacket(IntPtr session, out int packetSize);
++    private static extern IntPtr WintunReceivePacket(IntPtr session, out uint packetSize);
+ 
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+     private static extern void WintunReleaseReceivePacket(IntPtr session, IntPtr packet);
+ 
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+-    private static extern IntPtr WintunAllocateSendPacket(IntPtr session, int packetSize);
++    private static extern IntPtr WintunAllocateSendPacket(IntPtr session, uint packetSize);
+ 
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+     private static extern void WintunSendPacket(IntPtr session, IntPtr packet);
+ 
+     [DllImport(WintunDllName, CallingConvention = CallingConvention.Cdecl)]
+     private static extern void WintunSetLogger(IntPtr logger);
+->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+ 
+     public WintunAdapter(string adapterName, string ipAddress, string subnetMask, int mtu, ILogger logger)
+     {
+@@ -88,126 +62,137 @@ public sealed class WintunAdapter : IDisposable
+         _subnetMask = subnetMask;
+         _mtu = mtu;
+         _logger = logger;
+-<<<<<<< HEAD
+-
+-        WinTunNative.WintunSetLogger((level, timestamp, message) =>
+-        {
+-            var logLevel = level switch
+-            {
+-                WINTUN_LOGGER_LEVEL.WINTUN_LOG_WARN => LogLevel.Warning,
+-                WINTUN_LOGGER_LEVEL.WINTUN_LOG_ERR => LogLevel.Error,
+-                _ => LogLevel.Debug
+-            };
+-            _logger.Log(logLevel, "Wintun: {Message}", message);
+-        });
+     }
+ 
+-    public Task StartAsync(CancellationToken ct = default)
++    public async Task StartAsync(CancellationToken ct = default)
+     {
+         _logger.LogInformation("Opening/creating Wintun adapter: {Name}", _adapterName);
+ 
+-        // Try to open existing adapter first to avoid creating duplicates
+-        _adapterHandle = WinTunNative.WintunOpenAdapter(_adapterName);
+-        if (_adapterHandle != IntPtr.Zero)
+-        {
+-            _logger.LogInformation("Reusing existing Wintun adapter: {Name}", _adapterName);
+-        }
+-        else
++        try
+         {
+-            // No existing adapter found - create new one
+-            _adapterHandle = WinTunNative.WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
+-            if (_adapterHandle == IntPtr.Zero)
++            _adapterHandle = WintunOpenAdapter(_adapterName);
++            if (_adapterHandle != IntPtr.Zero)
++            {
++                _logger.LogInformation("Reusing existing Wintun adapter: {Name}", _adapterName);
++            }
++            else
++            {
++                _adapterHandle = WintunCreateAdapter(_adapterName, "P2P VPN", IntPtr.Zero);
++                if (_adapterHandle == IntPtr.Zero)
++                {
++                    var error = Marshal.GetLastWin32Error();
++                    _logger.LogWarning(ex: null, "WintunCreateAdapter failed with error {Error}. Running in TUN-less mode.", error);
++                    return;
++                }
++                _logger.LogInformation("Created new Wintun adapter: {Name}", _adapterName);
++            }
++
++            ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
++
++            uint sessionCapacity = Constants.WintunSessionCapacity;
++            _sessionHandle = WintunStartSession(_adapterHandle, sessionCapacity);
++            if (_sessionHandle == IntPtr.Zero)
+             {
+                 var error = Marshal.GetLastWin32Error();
+-                _logger.LogWarning("WintunCreateAdapter failed (error {Error}). Running in TUN-less mode.", error);
+-                return Task.CompletedTask;
++                _logger.LogError(ex: null, "Failed to start Wintun session (error {Error})", error);
++                WintunCloseAdapter(_adapterHandle);
++                _adapterHandle = IntPtr.Zero;
++                return;
+             }
+-            _logger.LogInformation("Created new Wintun adapter: {Name}", _adapterName);
+-        }
+ 
+-        ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
++            _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
++            _receiveLoop = Task.Run(() => ReceiveLoopAsync(_cts.Token), ct);
+ 
+-        uint sessionCapacity = Constants.WintunSessionCapacity;
+-        _sessionHandle = WinTunNative.WintunStartSession(_adapterHandle, sessionCapacity);
+-        if (_sessionHandle == IntPtr.Zero)
++            _logger.LogInformation("Wintun adapter started: {Ip}/{Mask}", _ipAddress, _subnetMask);
++        }
++        catch (Exception ex)
+         {
+-            _logger.LogError("Failed to start Wintun session");
+-            WinTunNative.WintunCloseAdapter(_adapterHandle);
+-            _adapterHandle = IntPtr.Zero;
+-            return Task.CompletedTask;
++            _logger.LogError(ex, "Failed to start Wintun adapter");
++            await StopAsync();
++            throw;
+         }
+-
+-        _readWaitEvent = WinTunNative.WintunGetReadWaitEvent(_sessionHandle);
+-
+-        _cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-        _receiveLoop = Task.Run(() => ReceiveLoopAsync(_cts.Token), ct);
+-
+-        _logger.LogInformation("Wintun adapter started: {Ip}/{Mask}", _ipAddress, _subnetMask);
+-        return Task.CompletedTask;
+     }
+ 
+     public async Task StopAsync()
+     {
++        _logger.LogInformation("Stopping Wintun adapter");
++
+         if (_cts != null)
+         {
+             await _cts.CancelAsync();
+             if (_receiveLoop != null)
+             {
+-                try { await _receiveLoop; } catch { }
++                try
++                {
++                    await _receiveLoop;
++                }
++                catch (Exception ex)
++                {
++                    _logger.LogWarning(ex, "Error waiting for receive loop to complete");
++                }
+             }
+             _cts.Dispose();
++            _cts = null;
+         }
+ 
+         if (_sessionHandle != IntPtr.Zero)
+         {
+-            WinTunNative.WintunEndSession(_sessionHandle);
++            WintunEndSession(_sessionHandle);
+             _sessionHandle = IntPtr.Zero;
+         }
+ 
+         if (_adapterHandle != IntPtr.Zero)
+         {
+-            WinTunNative.WintunCloseAdapter(_adapterHandle);
++            WintunCloseAdapter(_adapterHandle);
+             _adapterHandle = IntPtr.Zero;
+         }
+ 
+-        // Cleanup orphaned adapters with numbered suffixes (e.g. "P2PVPN-demo 1")
+         CleanupOrphanedAdapters();
+ 
+-        _logger.LogInformation("Wintun adapter stopped (adapter preserved for reuse)");
++        _logger.LogInformation("Wintun adapter stopped");
+     }
+ 
+     private void CleanupOrphanedAdapters()
+     {
+         try
+         {
+-            // Check for numbered variants and clean them up
+             for (int i = 1; i <= 10; i++)
+             {
+                 var orphanName = $"{_adapterName} {i}";
+-                var orphanHandle = WinTunNative.WintunOpenAdapter(orphanName);
++                var orphanHandle = WintunOpenAdapter(orphanName);
+                 if (orphanHandle != IntPtr.Zero)
+                 {
+-                    WinTunNative.WintunCloseAdapter(orphanHandle);
+-                    _logger.LogDebug("Found orphaned adapter: {Name}", orphanName);
++                    WintunCloseAdapter(orphanHandle);
++                    _logger.LogDebug("Found and closed orphaned adapter: {Name}", orphanName);
+                 }
+             }
+         }
+-        catch { }
++        catch (Exception ex)
++        {
++            _logger.LogWarning(ex, "Error cleaning up orphaned adapters");
++        }
+     }
+ 
+     public async Task WritePacketAsync(byte[] packet, CancellationToken ct = default)
+     {
+         if (_sessionHandle == IntPtr.Zero) return;
+ 
+-        await Task.Run(() =>
++        try
+         {
+-            var ptr = WinTunNative.WintunAllocateSendPacket(_sessionHandle, (uint)packet.Length);
+-            if (ptr != IntPtr.Zero)
++            await Task.Run(() =>
+             {
+-                Marshal.Copy(packet, 0, ptr, packet.Length);
+-                WinTunNative.WintunSendPacket(_sessionHandle, ptr);
+-            }
+-        }, ct);
++                var ptr = WintunAllocateSendPacket(_sessionHandle, (uint)packet.Length);
++                if (ptr != IntPtr.Zero)
++                {
++                    Marshal.Copy(packet, 0, ptr, packet.Length);
++                    WintunSendPacket(_sessionHandle, ptr);
++                }
++            }, ct);
++        }
++        catch (Exception ex)
++        {
++            _logger.LogError(ex, "Failed to write packet to Wintun adapter");
++        }
+     }
+ 
+     private async Task ReceiveLoopAsync(CancellationToken ct)
+@@ -218,27 +203,14 @@ public sealed class WintunAdapter : IDisposable
+         {
+             try
+             {
+-                // Wait for read event (efficient, no CPU spin)
+-                if (_readWaitEvent != IntPtr.Zero)
+-                {
+-                    await Task.Run(() =>
+-                    {
+-                        var waitResult = WaitForSingleObject(_readWaitEvent, Constants.WintunWaitEventTimeoutMs);
+-                        return waitResult;
+-                    }, ct);
+-                }
+-
+-                // Drain all available packets
+                 while (!ct.IsCancellationRequested && _sessionHandle != IntPtr.Zero)
+                 {
+-                    int len = 0;
+-                    await Task.Run(() => len = ReadPacket(buffer), ct);
+-
+-                    if (len > 0 && OnPacketReceived != null)
++                    int len = ReadPacket(buffer);
++                    if (len > 0)
+                     {
+                         var packet = new byte[len];
+                         Array.Copy(buffer, packet, len);
+-                        await OnPacketReceived(packet);
++                        OnPacketReceived?.Invoke(packet);
+                     }
+                     else
+                     {
+@@ -246,10 +218,13 @@ public sealed class WintunAdapter : IDisposable
+                     }
+                 }
+             }
+-            catch (OperationCanceledException) { break; }
++            catch (OperationCanceledException)
++            {
++                break;
++            }
+             catch (Exception ex)
+             {
+-                _logger.LogError(ex, "Error in TUN receive loop");
++                _logger.LogError(ex, "Error in Wintun receive loop");
+                 await Task.Delay(Constants.WintunErrorRetryDelayMs, ct);
+             }
+         }
+@@ -259,150 +234,23 @@ public sealed class WintunAdapter : IDisposable
+     {
+         if (_sessionHandle == IntPtr.Zero) return 0;
+ 
+-        var ptr = WinTunNative.WintunReceivePacket(_sessionHandle, out uint packetSize);
++        var ptr = WintunReceivePacket(_sessionHandle, out uint packetSize);
+         if (ptr == IntPtr.Zero || packetSize == 0) return 0;
+ 
+         var len = (int)packetSize;
+         if (len > buffer.Length) len = buffer.Length;
+         Marshal.Copy(ptr, buffer, 0, len);
+-        WinTunNative.WintunReleaseReceivePacket(_sessionHandle, ptr);
++        WintunReleaseReceivePacket(_sessionHandle, ptr);
+         return len;
+     }
+ 
+     private void ConfigureAdapterIp(string adapterName, string ip, string mask)
+     {
+-=======
+-    }
+-
+-    /// <summary>
+-    /// Запускает Wintun адаптер.
+-    /// </summary>
+-    public async Task StartAsync(CancellationToken ct)
+-    {
+-        if (_disposed) throw new ObjectDisposedException(nameof(WintunAdapter));
+-
+-        _logger.LogInformation("Starting Wintun adapter: {Name} ({Ip}/{Mask}, MTU={Mtu})",
+-            _adapterName, _ipAddress, _subnetMask, _mtu);
+-
+-        // Проверяем наличие wintun.dll
+-        var dllPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, WintunDllName);
+-        if (!File.Exists(dllPath))
+-        {
+-            _logger.LogWarning("wintun.dll not found at {Path}. Download from https://wintun.net", dllPath);
+-            // В production: скачать автоматически
+-        }
+-
+-        try
+-        {
+-            // Создаём или открываем адаптер
+-            _adapter = WintunCreateAdapter(_adapterName, "P2PVPN", IntPtr.Zero);
+-            if (_adapter == IntPtr.Zero)
+-            {
+-                // Пробуем открыть существующий
+-                _adapter = WintunOpenAdapter(_adapterName);
+-                if (_adapter == IntPtr.Zero)
+-                {
+-                    throw new InvalidOperationException("Failed to create/open Wintun adapter");
+-                }
+-            }
+-
+-            // Запускаем сессию
+-            _session = WintunStartSession(_adapter, 0x400000); // 4MB ring buffer
+-            if (_session == IntPtr.Zero)
+-            {
+-                throw new InvalidOperationException("Failed to start Wintun session");
+-            }
+-
+-            // Настраиваем IP адрес
+-            ConfigureIpAddress();
+-
+-            // Запускаем чтение пакетов
+-            _readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+-            _readTask = Task.Run(() => ReadLoopAsync(_readCts.Token), ct);
+-
+-            _logger.LogInformation("Wintun adapter started successfully");
+-        }
+-        catch (Exception ex)
+-        {
+-            _logger.LogError(ex, "Failed to start Wintun adapter");
+-            throw;
+-        }
+-    }
+-
+-    /// <summary>
+-    /// Читает следующий IP-пакет из адаптера.
+-    /// </summary>
+-    public async Task<int> ReadPacketAsync(byte[] buffer, CancellationToken ct)
+-    {
+-        if (_session == IntPtr.Zero) return 0;
+-
+-        // WintunReceivePacket — blocking call
+-        // В реальном коде нужно использовать async pattern
+-        return await Task.Run(() =>
+-        {
+-            var packet = WintunReceivePacket(_session, out var packetSize);
+-            if (packet == IntPtr.Zero) return 0;
+-
+-            if (packetSize <= buffer.Length)
+-            {
+-                Marshal.Copy(packet, buffer, 0, packetSize);
+-            }
+-
+-            WintunReleaseReceivePacket(_session, packet);
+-            return packetSize;
+-        }, ct);
+-    }
+-
+-    /// <summary>
+-    /// Отправляет IP-пакет через адаптер.
+-    /// </summary>
+-    public void SendPacket(ReadOnlySpan<byte> packet)
+-    {
+-        if (_session == IntPtr.Zero) return;
+-
+-        var sendPtr = WintunAllocateSendPacket(_session, packet.Length);
+-        if (sendPtr == IntPtr.Zero) return;
+-
+-        Marshal.Copy(packet.ToArray(), 0, sendPtr, packet.Length);
+-        WintunSendPacket(_session, sendPtr);
+-    }
+-
+-    /// <summary>
+-    /// Останавливает адаптер.
+-    /// </summary>
+-    public async Task StopAsync()
+-    {
+-        _readCts?.Cancel();
+-        if (_readTask != null)
+-        {
+-            try { await _readTask; } catch { }
+-        }
+-
+-        if (_session != IntPtr.Zero)
+-        {
+-            WintunEndSession(_session);
+-            _session = IntPtr.Zero;
+-        }
+-
+-        if (_adapter != IntPtr.Zero)
+-        {
+-            WintunCloseAdapter(_adapter);
+-            _adapter = IntPtr.Zero;
+-        }
+-
+-        _logger.LogInformation("Wintun adapter stopped");
+-    }
+-
+-    private void ConfigureIpAddress()
+-    {
+-        // Используем netsh для настройки IP
+->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+         try
+         {
+             var psi = new System.Diagnostics.ProcessStartInfo
+             {
+                 FileName = "netsh",
+-<<<<<<< HEAD
+                 Arguments = $"interface ip set address name=\"{adapterName}\" source=static addr={ip} mask={mask} gateway=none",
+                 UseShellExecute = false,
+                 CreateNoWindow = true,
+@@ -496,62 +344,6 @@ public sealed class WintunAdapter : IDisposable
+     {
+         if (_disposed) return;
+         _disposed = true;
+-<<<<<<< HEAD
+         StopAsync().GetAwaiter().GetResult();
+     }
+ }
+-
+-/// <summary>
+-/// Fallback TUN adapter for testing or when wintun is not available.
+-/// Uses a loopback socket pair to simulate TUN for local testing.
+-/// </summary>
+-public sealed class FallbackTunAdapter : IDisposable
+-{
+-    private readonly string _ipAddress;
+-    private readonly ILogger _logger;
+-    private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _incomingQueue = new();
+-    private readonly System.Collections.Concurrent.ConcurrentQueue<byte[]> _outgoingQueue = new();
+-
+-    public Func<byte[], ValueTask>? OnPacketReceived { get; set; }
+-
+-    public FallbackTunAdapter(string ipAddress, ILogger logger)
+-    {
+-        _ipAddress = ipAddress;
+-        _logger = logger;
+-    }
+-
+-    public Task StartAsync(CancellationToken ct = default)
+-    {
+-        _logger.LogInformation("Fallback TUN adapter started (no wintun.dll): {Ip}", _ipAddress);
+-        return Task.CompletedTask;
+-    }
+-
+-    public Task StopAsync()
+-    {
+-        _logger.LogInformation("Fallback TUN adapter stopped");
+-        return Task.CompletedTask;
+-    }
+-
+-    public Task WritePacketAsync(byte[] packet, CancellationToken ct = default)
+-    {
+-        _outgoingQueue.Enqueue(packet);
+-        return Task.CompletedTask;
+-    }
+-
+-    public void EnqueueIncomingPacket(byte[] packet)
+-    {
+-        _incomingQueue.Enqueue(packet);
+-    }
+-
+-    public bool TryDequeueOutgoing(out byte[]? packet)
+-    {
+-        return _outgoingQueue.TryDequeue(out packet);
+-    }
+-
+-    public void Dispose() { }
+-}
+-=======
+-        StopAsync().Wait();
+-    }
+-}
+->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
+diff --git a/ui/src/components/ActivityFeed.tsx b/ui/src/components/ActivityFeed.tsx
+index 23657da..de3ab63 100644
+--- a/ui/src/components/ActivityFeed.tsx
++++ b/ui/src/components/ActivityFeed.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useEffect, useRef } from 'react';
++import { useState, useEffect, useRef, memo, useMemo } from 'react';
+ import { Activity, UserPlus, UserMinus, Hash, Settings, MessageSquare, Clock } from 'lucide-react';
+ 
+ interface ActivityEntry {
+@@ -34,10 +34,15 @@ function timeAgo(date: Date): string {
+   return `${Math.floor(hours / 24)}d ago`;
+ }
+ 
+-export default function ActivityFeed({ entries }: ActivityFeedProps) {
++function ActivityFeed({ entries }: ActivityFeedProps) {
+   const bottomRef = useRef<HTMLDivElement>(null);
+   const [expanded, setExpanded] = useState(true);
+ 
++  const recentEntries = useMemo(() => {
++    if (!entries) return [];
++    return entries.slice(-20).reverse();
++  }, [entries]);
++
+   useEffect(() => {
+     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+   }, [entries.length]);
+@@ -58,7 +63,7 @@ export default function ActivityFeed({ entries }: ActivityFeedProps) {
+           {entries.length === 0 ? (
+             <div className="text-[11px] text-gray-600 py-2 text-center">No recent activity</div>
+           ) : (
+-            entries.slice(-20).reverse().map(entry => (
++            recentEntries.map(entry => (
+               <div key={entry.id} className="flex items-start gap-2 py-1.5 border-b border-[#1f2023] last:border-0">
+                 <div className="mt-0.5 flex-shrink-0">{getActivityIcon(entry.type)}</div>
+                 <div className="min-w-0 flex-1">
+@@ -75,4 +80,6 @@ export default function ActivityFeed({ entries }: ActivityFeedProps) {
+   );
+ }
+ 
++export default memo(ActivityFeed);
++
+ export type { ActivityEntry };
+diff --git a/ui/src/components/ChannelSidebar.tsx b/ui/src/components/ChannelSidebar.tsx
+index 57371e4..f39dc23 100644
+--- a/ui/src/components/ChannelSidebar.tsx
++++ b/ui/src/components/ChannelSidebar.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react';
++import { useState, useMemo, useCallback, memo } from 'react';
+ import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, VolumeX, Mic, MicOff, X, Users, MessageCircle, UserPlus, Copy, Check } from 'lucide-react';
+ import type { Channel, DMConversation } from '../types';
+ 
+@@ -20,7 +20,7 @@ interface ChannelSidebarProps {
+   onShowInvite: () => void;
+ }
+ 
+-export default function ChannelSidebar({
++function ChannelSidebar({
+   networkName, channels, selectedChannel, onSelectChannel, onCreateChannel, onDeleteChannel,
+   dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor, unreadCounts, inviteCode, onShowInvite,
+ }: ChannelSidebarProps) {
+@@ -30,7 +30,7 @@ export default function ChannelSidebar({
+   const [newName, setNewName] = useState('');
+   const [channelMenu, setChannelMenu] = useState<string | null>(null);
+ 
+-  const handleCreate = () => {
++  const handleCreate = useCallback(() => {
+     const trimmed = newName.trim().toLowerCase().replace(/\s+/g, '-');
+     if (trimmed) {
+       onCreateChannel(trimmed);
+@@ -39,6 +39,27 @@ export default function ChannelSidebar({
+     }
+   };
+ 
++  const unreadCountsList = useMemo(() => Object.entries(unreadCounts), [unreadCounts]);
++
++  const handleCreate = useCallback(() => {
++    const trimmed = newName.trim().toLowerCase().replace(/\s+/g, '-');
++    if (trimmed) {
++      onCreateChannel(trimmed);
++      setNewName('');
++      setCreating(false);
++    }
++  }, [newName, onCreateChannel]);
++
++  const filteredDMs = useMemo(() => {
++    if (!dmConversations) return [];
++    return dmConversations.filter(conv => conv.peerName.toLowerCase().includes(''));
++  }, [dmConversations]);
++
++  const filteredChannels = useMemo(() => {
++    if (!channels) return [];
++    return channels.filter(ch => ch.name.toLowerCase().includes(''));
++  }, [channels]);
++
+   return (
+     <div className="w-60 bg-[#2b2d31] flex flex-col flex-shrink-0">
+       {/* Network header */}
+@@ -75,10 +96,10 @@ export default function ChannelSidebar({
+ 
+           {!dmCollapsed && (
+             <>
+-              {dmConversations.length === 0 && (
++              {filteredDMs.length === 0 && (
+                 <div className="px-2 py-1.5 text-[12px] text-gray-600">No conversations</div>
+               )}
+-              {dmConversations.map(conv => (
++              {filteredDMs.map(conv => (
+                 <button
+                   key={conv.peerId}
+                   onClick={() => onSelectDM(conv.peerId, conv.peerName)}
+@@ -117,7 +138,7 @@ export default function ChannelSidebar({
+             </span>
+           </button>
+ 
+-          {!channelsCollapsed && channels.map(ch => (
++          {!channelsCollapsed && filteredChannels.map(ch => (
+             <div key={ch.id} className="relative">
+               <button
+                 onClick={() => onSelectChannel(ch.name)}
+@@ -237,3 +258,5 @@ export default function ChannelSidebar({
+     </div>
+   );
+ }
++
++export default memo(ChannelSidebar);
+diff --git a/ui/src/components/ChatArea.tsx b/ui/src/components/ChatArea.tsx
+index b76477b..fa34045 100644
+--- a/ui/src/components/ChatArea.tsx
++++ b/ui/src/components/ChatArea.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useRef, useEffect, useCallback } from 'react';
++import { useState, useRef, useEffect, useCallback, memo, useMemo } from 'react';
+ import { Hash, Users, Paperclip, Send, Edit2, Trash2, Link, X, AtSign, Smile, Pin, Copy, Reply } from 'lucide-react';
+ import type { ChannelMessage } from '../types';
+ import EmojiPicker from './EmojiPicker';
+@@ -91,7 +91,7 @@ function renderInlineFormatting(text: string) {
+   return parts.length > 0 ? parts : text;
+ }
+ 
+-export default function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '', scrollPositions, scrollKey }: ChatAreaProps) {
++function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileShare, onTyping, onInvite, isDM, dmPartner, typingUsers = [], username = '', scrollPositions, scrollKey }: ChatAreaProps) {
+   const [input, setInput] = useState('');
+   const [hoveredMsg, setHoveredMsg] = useState<string | null>(null);
+   const [editingMsg, setEditingMsg] = useState<string | null>(null);
+@@ -104,6 +104,11 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
+ 
+   const containerRef = useRef<HTMLDivElement>(null);
+ 
++  const sortedMessages = useMemo(() => {
++    if (!messages) return [];
++    return [...messages].sort((a, b) => a.timestamp.getTime() - b.timestamp.getTime());
++  }, [messages]);
++
+   useEffect(() => {
+     if (scrollPositions && scrollKey) {
+       const saved = scrollPositions.current[scrollKey];
+@@ -145,12 +150,12 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
+     }
+   };
+ 
+-  const handleSend = () => {
++  const handleSend = useCallback(() => {
+     const trimmed = input.trim();
+     if (!trimmed) return;
+     onSendMessage(trimmed);
+     setInput('');
+-  };
++  }, [input, onSendMessage]);
+ 
+   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+     const file = e.target.files?.[0];
+@@ -169,10 +174,10 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
+     }
+   };
+ 
+-  const handleEditSave = (msgId: string) => {
++  const handleEditSave = useCallback((msgId: string) => {
+     setEditingMsg(null);
+     setEditText('');
+-  };
++  }, []);
+ 
+   return (
+     <div className="flex-1 flex flex-col min-w-0 bg-[#313338]">
+@@ -234,7 +239,7 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
+           </div>
+         )}
+ 
+-        {messages.map(msg => {
++        {sortedMessages.map(msg => {
+           const color = getAvatarColor(msg.senderName);
+           const isOwn = msg.senderName === 'User' || msg.sender === 'local';
+           const isEditing = editingMsg === msg.id;
+@@ -376,3 +381,5 @@ export default function ChatArea({ channelName, memberCount, messages, onSendMes
+     </div>
+   );
+ }
++
++export default memo(ChatArea);
+diff --git a/ui/src/components/ContextMenu.tsx b/ui/src/components/ContextMenu.tsx
+index 25b7d3d..a76240d 100644
+--- a/ui/src/components/ContextMenu.tsx
++++ b/ui/src/components/ContextMenu.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef } from 'react';
++import { useEffect, useRef, memo } from 'react';
+ import { Copy, Network, Clock, Send, FolderOpen, UserPlus, UserMinus } from 'lucide-react';
+ 
+ export interface ContextMenuItem {
+@@ -15,7 +15,7 @@ interface ContextMenuProps {
+   onClose: () => void;
+ }
+ 
+-export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
++function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
+   const ref = useRef<HTMLDivElement>(null);
+ 
+   useEffect(() => {
+@@ -34,8 +34,23 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps)
+     return () => document.removeEventListener('keydown', handler);
+   }, [onClose]);
+ 
+-  const adjustedX = Math.min(x, window.innerWidth - 200);
+-  const adjustedY = Math.min(y, window.innerHeight - items.length * 36 - 16);
++  const adjustedX = useMemo(() => Math.min(x, window.innerWidth - 200), [x]);
++  const adjustedY = useMemo(() => Math.min(y, window.innerHeight - items.length * 36 - 16), [y, items.length]);
++
++  const renderedItems = useMemo(() => items.map((item, i) => (
++    <button
++      key={i}
++      onClick={() => { item.onClick(); onClose(); }}
++      className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-sm transition-colors ${
++        item.danger
++          ? 'text-red-400 hover:bg-red-500/10'
++          : 'text-gray-300 hover:bg-[#5865f2] hover:text-white'
++      }`}
++    >
++      {item.icon}
++      <span>{item.label}</span>
++    </button>
++  )), [items, onClose]);
+ 
+   return (
+     <div
+@@ -43,24 +58,13 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps)
+       className="fixed z-[100] bg-[#111214] border border-[#1f2023] rounded-lg shadow-xl py-1.5 min-w-[180px] animate-in"
+       style={{ left: adjustedX, top: adjustedY }}
+     >
+-      {items.map((item, i) => (
+-        <button
+-          key={i}
+-          onClick={() => { item.onClick(); onClose(); }}
+-          className={`w-full flex items-center gap-2.5 px-3 py-1.5 text-sm transition-colors ${
+-            item.danger
+-              ? 'text-red-400 hover:bg-red-500/10'
+-              : 'text-gray-300 hover:bg-[#5865f2] hover:text-white'
+-          }`}
+-        >
+-          {item.icon}
+-          <span>{item.label}</span>
+-        </button>
+-      ))}
++      {renderedItems}
+     </div>
+   );
+ }
+ 
++export default memo(ContextMenu);
++
+ export function buildMemberMenu(
+   peer: { id: string; name: string; virtualIp: string },
+   opts: {
+diff --git a/ui/src/components/DHTPanel.tsx b/ui/src/components/DHTPanel.tsx
+index 1681160..220921e 100644
+--- a/ui/src/components/DHTPanel.tsx
++++ b/ui/src/components/DHTPanel.tsx
+@@ -1,6 +1,6 @@
+ import { DHTNode } from '../types';
+ import { Activity, RefreshCw } from 'lucide-react';
+-import { useState, useEffect } from 'react';
++import { useState, useEffect, memo, useMemo } from 'react';
+ 
+ interface Props { nodes: DHTNode[]; }
+ 
+@@ -11,13 +11,27 @@ function timeAgo(date: Date): string {
+   return `${Math.floor(ms / 60000)}m ago`;
+ }
+ 
+-export default function DHTPanel({ nodes: initialNodes }: Props) {
++function DHTPanel({ nodes: initialNodes }: Props) {
+   const [nodes, setNodes] = useState<DHTNode[]>(initialNodes);
+   const [refreshing, setRefreshing] = useState(false);
++  
+   useEffect(() => {
+     const interval = setInterval(() => setNodes(prev => prev.map(n => ({ ...n, lastSeen: new Date(n.lastSeen.getTime() + 1000) }))), 1000);
+     return () => clearInterval(interval);
+   }, []);
++
++  const formattedNodes = useMemo(() => {
++    if (!nodes) return [];
++    return nodes.map(node => (
++      <div key={node.nodeId} className="flex items-center gap-3 px-4 py-2 hover:bg-white/[0.03] transition-colors">
++        <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
++        <code className="text-[11px] text-gray-400 font-mono flex-1 truncate">{node.nodeId.slice(0, 8)}…</code>
++        <code className="text-[11px] text-blue-300 font-mono">{node.ip}:{node.port}</code>
++        <span className="text-[10px] text-gray-600 w-16 text-right">{timeAgo(node.lastSeen)}</span>
++      </div>
++    ));
++  }, [nodes]);
++
+   return (
+     <div className="bg-[#1e2435] border border-white/5 rounded-xl overflow-hidden">
+       <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
+@@ -31,15 +45,10 @@ export default function DHTPanel({ nodes: initialNodes }: Props) {
+         </button>
+       </div>
+       <div className="divide-y divide-white/5">
+-        {nodes.map(node => (
+-          <div key={node.nodeId} className="flex items-center gap-3 px-4 py-2 hover:bg-white/[0.03] transition-colors">
+-            <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 flex-shrink-0" />
+-            <code className="text-[11px] text-gray-400 font-mono flex-1 truncate">{node.nodeId.slice(0, 8)}…</code>
+-            <code className="text-[11px] text-blue-300 font-mono">{node.ip}:{node.port}</code>
+-            <span className="text-[10px] text-gray-600 w-16 text-right">{timeAgo(node.lastSeen)}</span>
+-          </div>
+-        ))}
++        {formattedNodes}
+       </div>
+     </div>
+   );
+ }
++
++export default memo(DHTPanel);
+diff --git a/ui/src/components/EmojiPicker.tsx b/ui/src/components/EmojiPicker.tsx
+index e809cfb..c84f834 100644
+--- a/ui/src/components/EmojiPicker.tsx
++++ b/ui/src/components/EmojiPicker.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useRef, useEffect } from 'react';
++import { useState, useRef, useEffect, memo, useMemo, useCallback } from 'react';
+ 
+ const EMOJI_CATEGORIES = [
+   {
+@@ -38,12 +38,20 @@ interface EmojiPickerProps {
+   onClose: () => void;
+ }
+ 
+-export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
++function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
+   const [selectedCategory, setSelectedCategory] = useState(0);
+   const [search, setSearch] = useState('');
+   const [recent, setRecent] = useState<string[]>([]);
+   const ref = useRef<HTMLDivElement>(null);
+ 
++  const handleSelect = useCallback((emoji: string) => {
++    onSelect(emoji);
++    const updated = [emoji, ...recent.filter(e => e !== emoji)].slice(0, 20);
++    setRecent(updated);
++    localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
++    onClose();
++  }, [onSelect, recent, onClose]);
++
+   useEffect(() => {
+     try {
+       const stored = localStorage.getItem(RECENT_KEY);
+@@ -59,17 +67,9 @@ export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
+     return () => document.removeEventListener('mousedown', handler);
+   }, [onClose]);
+ 
+-  const handleSelect = (emoji: string) => {
+-    onSelect(emoji);
+-    const updated = [emoji, ...recent.filter(e => e !== emoji)].slice(0, 20);
+-    setRecent(updated);
+-    localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
+-    onClose();
+-  };
+-
+-  const filteredEmojis = search
++  const filteredEmojis = useMemo(() => search
+     ? EMOJI_CATEGORIES.flatMap(c => c.emojis).filter(e => e.includes(search))
+-    : EMOJI_CATEGORIES[selectedCategory].emojis;
++    : EMOJI_CATEGORIES[selectedCategory].emojis, [search, selectedCategory]);
+ 
+   return (
+     <div ref={ref} className="absolute bottom-full left-0 mb-2 w-[352px] bg-[#2b2d31] border border-[#1f2023] rounded-lg shadow-xl z-50 overflow-hidden">
+@@ -135,3 +135,5 @@ export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
+     </div>
+   );
+ }
++
++export default memo(EmojiPicker);
+diff --git a/ui/src/components/ErrorBoundary.tsx b/ui/src/components/ErrorBoundary.tsx
+index 0d702d7..003ceb7 100644
+--- a/ui/src/components/ErrorBoundary.tsx
++++ b/ui/src/components/ErrorBoundary.tsx
+@@ -1,4 +1,4 @@
+-import { Component, ReactNode } from 'react';
++import { Component, ReactNode, memo } from 'react';
+ import { AlertCircle } from 'lucide-react';
+ 
+ interface Props {
+@@ -11,7 +11,7 @@ interface State {
+   error: Error | null;
+ }
+ 
+-export default class ErrorBoundary extends Component<Props, State> {
++class ErrorBoundaryClass extends Component<Props, State> {
+   constructor(props: Props) {
+     super(props);
+     this.state = {
+@@ -80,3 +80,5 @@ export default class ErrorBoundary extends Component<Props, State> {
+     return this.props.children;
+   }
+ }
++
++export default memo(ErrorBoundaryClass);
+diff --git a/ui/src/components/FileTransferBar.tsx b/ui/src/components/FileTransferBar.tsx
+index a5f1c23..06ce75d 100644
+--- a/ui/src/components/FileTransferBar.tsx
++++ b/ui/src/components/FileTransferBar.tsx
+@@ -8,6 +8,8 @@ interface TransferInfo {
+   targetIp: string;
+ }
+ 
++import { memo, useMemo } from 'react';
++
+ interface FileTransferBarProps {
+   transfers: TransferInfo[];
+ }
+@@ -29,12 +31,17 @@ function getStatusColor(status: string) {
+   }
+ }
+ 
+-export default function FileTransferBar({ transfers }: FileTransferBarProps) {
++function FileTransferBar({ transfers }: FileTransferBarProps) {
++  const sortedTransfers = useMemo(() => {
++    if (!transfers) return [];
++    return transfers.sort((a, b) => b.bytesTransferred - a.bytesTransferred);
++  }, [transfers]);
++
+   if (transfers.length === 0) return null;
+ 
+   return (
+     <div className="px-4 py-2 bg-[#2b2d31] border-t border-[#1f2023]">
+-      {transfers.map(t => (
++      {sortedTransfers.map(t => (
+         <div key={t.id} className="flex items-center gap-3 py-1">
+           <div className="w-5 h-5 rounded bg-[#5865f2]/20 flex items-center justify-center flex-shrink-0">
+             <span className="text-[10px] text-[#5865f2] font-bold">↑</span>
+@@ -66,4 +73,6 @@ export default function FileTransferBar({ transfers }: FileTransferBarProps) {
+   );
+ }
+ 
++export default memo(FileTransferBar);
++
+ export type { TransferInfo };
+diff --git a/ui/src/components/InviteModal.tsx b/ui/src/components/InviteModal.tsx
+index e263d00..0a00fef 100644
+--- a/ui/src/components/InviteModal.tsx
++++ b/ui/src/components/InviteModal.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react';
++import { useState, memo, useCallback } from 'react';
+ import { Link, Copy, Check } from 'lucide-react';
+ import { Modal, Button } from '../design-system';
+ 
+@@ -7,16 +7,16 @@ interface InviteModalProps {
+   onClose: () => void;
+ }
+ 
+-export default function InviteModal({ inviteCode, onClose }: InviteModalProps) {
++function InviteModal({ inviteCode, onClose }: InviteModalProps) {
+   const [copied, setCopied] = useState(false);
+ 
+-  const handleCopy = async () => {
++  const handleCopy = useCallback(async () => {
+     if (inviteCode) {
+       await navigator.clipboard.writeText(inviteCode);
+       setCopied(true);
+       setTimeout(() => setCopied(false), 2000);
+     }
+-  };
++  }, [inviteCode]);
+ 
+   return (
+     <Modal title="Invite Friends" onClose={onClose}>
+@@ -48,3 +48,5 @@ export default function InviteModal({ inviteCode, onClose }: InviteModalProps) {
+     </Modal>
+   );
+ }
++
++export default memo(InviteModal);
+diff --git a/ui/src/components/LogPanel.tsx b/ui/src/components/LogPanel.tsx
+index 8c8b336..1df286f 100644
+--- a/ui/src/components/LogPanel.tsx
++++ b/ui/src/components/LogPanel.tsx
+@@ -1,6 +1,6 @@
+ import { LogEntry } from '../types';
+ import { Terminal, X } from 'lucide-react';
+-import { useEffect, useRef } from 'react';
++import { useEffect, useRef, memo, useMemo } from 'react';
+ 
+ interface Props { logs: LogEntry[]; onClear: () => void; }
+ 
+@@ -10,9 +10,22 @@ const levelText: Record<LogEntry['level'], string> = { debug: 'text-gray-500', i
+ function pad2(n: number) { return n.toString().padStart(2, '0'); }
+ function fmt(d: Date) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
+ 
+-export default function LogPanel({ logs, onClear }: Props) {
++function LogPanel({ logs, onClear }: Props) {
+   const endRef = useRef<HTMLDivElement>(null);
+   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs.length]);
++
++  const formattedLogs = useMemo(() => {
++    if (!logs) return [];
++    return logs.map(entry => (
++      <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
++        <span className="text-gray-600 flex-shrink-0">{fmt(entry.timestamp)}</span>
++        <span className={`flex-shrink-0 uppercase font-bold w-10 ${levelColor[entry.level]}`}>{entry.level}</span>
++        {entry.source && <span className="flex-shrink-0 text-gray-600">[{entry.source}]</span>}
++        <span className={levelText[entry.level]}>{entry.message}</span>
++      </div>
++    ));
++  }, [logs]);
++
+   return (
+     <div className="bg-[#111520] border border-white/5 rounded-xl overflow-hidden flex flex-col h-56">
+       <div className="px-4 py-2.5 border-b border-white/5 flex items-center justify-between flex-shrink-0">
+@@ -20,16 +33,11 @@ export default function LogPanel({ logs, onClear }: Props) {
+         <button onClick={onClear} className="p-0.5 rounded hover:bg-white/10 text-gray-600 hover:text-gray-400 transition-colors"><X size={12} /></button>
+       </div>
+       <div className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[11px] space-y-0.5">
+-        {logs.map(entry => (
+-          <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
+-            <span className="text-gray-600 flex-shrink-0">{fmt(entry.timestamp)}</span>
+-            <span className={`flex-shrink-0 uppercase font-bold w-10 ${levelColor[entry.level]}`}>{entry.level}</span>
+-            {entry.source && <span className="flex-shrink-0 text-gray-600">[{entry.source}]</span>}
+-            <span className={levelText[entry.level]}>{entry.message}</span>
+-          </div>
+-        ))}
++        {formattedLogs}
+         <div ref={endRef} />
+       </div>
+     </div>
+   );
+ }
++
++export default memo(LogPanel);
+diff --git a/ui/src/components/MembersPanel.tsx b/ui/src/components/MembersPanel.tsx
+index 7858a0b..fbf1d5b 100644
+--- a/ui/src/components/MembersPanel.tsx
++++ b/ui/src/components/MembersPanel.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useCallback } from 'react';
++import { useState, useCallback, useMemo, memo } from 'react';
+ import { ChevronDown, ChevronRight, Activity, Globe, Server, Users, Timer, ArrowUp, ArrowDown } from 'lucide-react';
+ import { Spinner } from '../design-system';
+ import type { Peer, DHTDetail, Friend } from '../types';
+@@ -49,30 +49,30 @@ function formatBytes(bytes: number): string {
+   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+ }
+ 
+-export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends, onPing, onSendDm, onSendFile, onAddFriend, onRemoveFriend, onRefreshDHT }: MembersPanelProps) {
++function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends, onPing, onSendDm, onSendFile, onAddFriend, onRemoveFriend, onRefreshDHT }: MembersPanelProps) {
+   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; peer: Peer } | null>(null);
+   const [dhtCollapsed, setDhtCollapsed] = useState(false);
+   const [showFriendsOnly, setShowFriendsOnly] = useState(false);
+ 
+-  const friendIds = new Set(friends.map(f => f.peerId));
++  const friendIds = useMemo(() => new Set(friends.map(f => f.peerId)), [friends]);
+ 
+-  const allMembers: Peer[] = [
+-    { id: myNodeId, name: myName, virtualIp: myVirtualIp, status: 'connected', isOwner: true },
++  const allMembers = useMemo(() => [
++    { id: myNodeId, name: myName, virtualIp: myVirtualIp, status: 'connected' as const, isOwner: true },
+     ...peers,
+-  ];
++  ], [myNodeId, myName, myVirtualIp, peers]);
+ 
+-  const online = allMembers.filter(p => p.status === 'connected');
+-  const offline = allMembers.filter(p => p.status !== 'connected');
++  const online = useMemo(() => allMembers.filter(p => p.status === 'connected'), [allMembers]);
++  const offline = useMemo(() => allMembers.filter(p => p.status !== 'connected'), [allMembers]);
+ 
+-  const displayOnline = showFriendsOnly ? online.filter(p => p.isOwner || friendIds.has(p.id)) : online;
+-  const displayOffline = showFriendsOnly ? offline.filter(p => friendIds.has(p.id)) : offline;
++  const displayOnline = useMemo(() => showFriendsOnly ? online.filter(p => p.isOwner || friendIds.has(p.id)) : online, [showFriendsOnly, online, friendIds]);
++  const displayOffline = useMemo(() => showFriendsOnly ? offline.filter(p => friendIds.has(p.id)) : offline, [showFriendsOnly, offline, friendIds]);
+ 
+   const handleContextMenu = useCallback((e: React.MouseEvent, peer: Peer) => {
+     e.preventDefault();
+     setContextMenu({ x: e.clientX, y: e.clientY, peer });
+-  }, []);
++  }, [setContextMenu]);
+ 
+-  const renderMember = (peer: Peer) => (
++  const renderMember = useCallback((peer: Peer) => (
+     <div
+       key={peer.id}
+       onContextMenu={e => handleContextMenu(e, peer)}
+@@ -110,7 +110,7 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
+       </div>
+       {friendIds.has(peer.id) && <span className="text-[9px] text-[#5865f2]">★</span>}
+     </div>
+-  );
++  ), [handleContextMenu, friendIds]);
+ 
+   return (
+     <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto" role="region" aria-label="Members list">
+@@ -207,11 +207,13 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
+   );
+ }
+ 
+-function DHTRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
++const DHTRow = memo(function DHTRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+   return (
+     <div className="flex items-center justify-between">
+       <div className="flex items-center gap-1.5 text-gray-500">{icon}<span className="text-[10px]">{label}</span></div>
+       <span className="text-[10px] text-gray-400 font-mono">{value}</span>
+     </div>
+   );
+-}
++});
++
++export default memo(MembersPanel);
+diff --git a/ui/src/components/Modal.tsx b/ui/src/components/Modal.tsx
+index 1bf8731..f5c1ee9 100644
+--- a/ui/src/components/Modal.tsx
++++ b/ui/src/components/Modal.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef } from 'react';
++import { useEffect, useRef, memo } from 'react';
+ 
+ interface Props {
+   children: React.ReactNode;
+@@ -6,7 +6,7 @@ interface Props {
+   onClose: () => void;
+ }
+ 
+-export default function Modal({ children, title, onClose }: Props) {
++function Modal({ children, title, onClose }: Props) {
+   const ref = useRef<HTMLDivElement>(null);
+ 
+   useEffect(() => {
+@@ -43,3 +43,5 @@ export default function Modal({ children, title, onClose }: Props) {
+     </div>
+   );
+ }
++
++export default memo(Modal);
+diff --git a/ui/src/components/NetworkHeader.tsx b/ui/src/components/NetworkHeader.tsx
+index 670743e..30aa7dc 100644
+--- a/ui/src/components/NetworkHeader.tsx
++++ b/ui/src/components/NetworkHeader.tsx
+@@ -1,15 +1,20 @@
+ import { Network, TunnelStats } from '../types';
+ import { Wifi, WifiOff, Shield, Users, Activity, Key, Globe, ChevronDown, Trash2, LogOut } from 'lucide-react';
+-import { useState } from 'react';
++import { useState, memo, useMemo, useCallback } from 'react';
+ 
+ interface Props { network: Network; stats: TunnelStats; onLeave: () => void; onDelete: () => void; }
+ 
+ function formatBytes(b: number) { if (b < 1048576) return `${(b/1024).toFixed(1)} KB`; return `${(b/1048576).toFixed(1)} MB`; }
+ function formatUptime(s: number) { return `${Math.floor(s/3600)}h ${Math.floor((s%3600)/60)}m ${s%60}s`; }
+ 
+-export default function NetworkHeader({ network, stats, onLeave, onDelete }: Props) {
++function NetworkHeader({ network, stats, onLeave, onDelete }: Props) {
+   const [menuOpen, setMenuOpen] = useState(false);
+-  const connectedPeers = network.peers.filter(p => p.status === 'connected').length;
++  const connectedPeers = useMemo(() => network.peers.filter(p => p.status === 'connected').length, [network.peers]);
++
++  const handleMenuToggle = useCallback(() => {
++    setMenuOpen(open => !open);
++  }, []);
++
+   return (
+     <div className="bg-[#1e2435] border-b border-white/5 px-6 py-4">
+       <div className="flex items-start justify-between gap-4">
+@@ -44,7 +49,7 @@ export default function NetworkHeader({ network, stats, onLeave, onDelete }: Pro
+             ))}
+           </div>
+           <div className="relative">
+-            <button onClick={() => setMenuOpen(o => !o)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-medium transition-colors border border-white/10">Manage<ChevronDown size={12} /></button>
++            <button onClick={handleMenuToggle} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-medium transition-colors border border-white/10">Manage<ChevronDown size={12} /></button>
+             {menuOpen && (
+               <div className="absolute right-0 top-9 w-44 bg-[#252b3b] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden py-1" onMouseLeave={() => setMenuOpen(false)}>
+                 <button className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors" onClick={() => { if (network.isOwner) { onDelete(); } else { onLeave(); } setMenuOpen(false); }}>
+@@ -59,3 +64,5 @@ export default function NetworkHeader({ network, stats, onLeave, onDelete }: Pro
+     </div>
+   );
+ }
++
++export default memo(NetworkHeader);
+diff --git a/ui/src/components/NetworkModal.tsx b/ui/src/components/NetworkModal.tsx
+index e8b0d01..3b39cb8 100644
+--- a/ui/src/components/NetworkModal.tsx
++++ b/ui/src/components/NetworkModal.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react';
++import { useState, memo, useCallback } from 'react';
+ import { Plus, Globe, AlertCircle } from 'lucide-react';
+ import { Modal, Input, Button } from '../design-system';
+ 
+@@ -9,13 +9,13 @@ interface Props {
+   onJoin: (name: string, password: string) => void;
+ }
+ 
+-export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
++function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
+   const [name, setName] = useState('');
+   const [password, setPassword] = useState('');
+   const [description, setDescription] = useState('');
+   const [error, setError] = useState('');
+ 
+-  const handleSubmit = (e: React.FormEvent) => {
++  const handleSubmit = useCallback((e: React.FormEvent) => {
+     e.preventDefault();
+     if (!name.trim()) {
+       setError('Network name is required');
+@@ -25,7 +25,7 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
+     if (mode === 'create') onCreate(name.trim(), password, description);
+     else onJoin(name.trim(), password);
+     onClose();
+-  };
++  }, [name, mode, onCreate, onJoin, onClose]);
+ 
+   return (
+     <Modal title={mode === 'create' ? 'Create New Network' : 'Join Network'} onClose={onClose}>
+@@ -78,3 +78,5 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
+     </Modal>
+   );
+ }
++
++export default memo(NetworkModal);
+diff --git a/ui/src/components/PeerTable.tsx b/ui/src/components/PeerTable.tsx
+index 898ba49..b141f44 100644
+--- a/ui/src/components/PeerTable.tsx
++++ b/ui/src/components/PeerTable.tsx
+@@ -1,6 +1,6 @@
+ import { Peer, PeerStatus } from '../types';
+ import { Monitor, Server, MoreVertical, Trash2, Ban, Copy, CheckCircle, AlertCircle, Clock, WifiOff } from 'lucide-react';
+-import { useState } from 'react';
++import { useState, memo, useCallback, useMemo } from 'react';
+ 
+ interface Props {
+   peers: Peer[];
+@@ -21,11 +21,11 @@ function OsIcon({ os }: { os?: string }) {
+   return <Monitor size={15} className="text-gray-400" />;
+ }
+ 
+-function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => void; onDelete: () => void }) {
++const PeerRow = memo(function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => void; onDelete: () => void }) {
+   const [menuOpen, setMenuOpen] = useState(false);
+   const [copied, setCopied] = useState(false);
+   const s = statusConfig[peer.status];
+-  const copyIp = () => { navigator.clipboard.writeText(peer.virtualIp); setCopied(true); setTimeout(() => setCopied(false), 1500); };
++  const copyIp = useCallback(() => { navigator.clipboard.writeText(peer.virtualIp); setCopied(true); setTimeout(() => setCopied(false), 1500); }, [peer.virtualIp]);
+   return (
+     <tr className="group border-b border-white/5 hover:bg-white/3 transition-colors">
+       <td className="px-4 py-3">
+@@ -79,9 +79,9 @@ function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => voi
+       </td>
+     </tr>
+   );
+-}
++});
+ 
+-export default function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
++function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
+   return (
+     <div className="flex-1 overflow-auto">
+       {peers.length === 0 ? (
+@@ -121,3 +121,5 @@ export default function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Pr
+     </div>
+   );
+ }
++
++export default memo(PeerTable);
+diff --git a/ui/src/components/ServerSidebar.tsx b/ui/src/components/ServerSidebar.tsx
+index 74200fa..e48b9af 100644
+--- a/ui/src/components/ServerSidebar.tsx
++++ b/ui/src/components/ServerSidebar.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react';
++import { useState, memo, useCallback, useMemo } from 'react';
+ 
+ interface ServerSidebarProps {
+   networks: string[];
+@@ -8,14 +8,53 @@ interface ServerSidebarProps {
+   onJoin: () => void;
+ }
+ 
+-export default function ServerSidebar({ networks, selected, onSelect, onCreate, onJoin }: ServerSidebarProps) {
++function ServerSidebar({ networks, selected, onSelect, onCreate, onJoin }: ServerSidebarProps) {
+   const [hovered, setHovered] = useState<string | null>(null);
+ 
++  const handleSelect = useCallback((name: string) => {
++    if (networks.length > 0) onSelect(name);
++  }, [networks, onSelect]);
++
++  const handleHover = useCallback((name: string | null) => {
++    setHovered(name);
++  }, []);
++
++  const networkButtons = useMemo(() => {
++    if (!networks) return [];
++    return networks.map(name => {
++      const initial = name.charAt(0).toUpperCase();
++      const isSelected = selected === name;
++      const isHovered = hovered === name;
++      return (
++        <div key={name} className="relative flex items-center">
++          <div
++            className={`absolute left-0 w-1 rounded-r-full bg-white transition-all duration-200 ${
++              isSelected ? 'h-10' : isHovered ? 'h-5' : 'h-0'
++            }`}
++          />
++          <button
++            onClick={() => handleSelect(name)}
++            onMouseEnter={() => handleHover(name)}
++            onMouseLeave={() => handleHover(null)}
++            className={`w-12 h-12 flex items-center justify-center text-sm font-bold transition-all duration-200 ${
++              isSelected
++                ? 'bg-[#5865f2] text-white rounded-[16px]'
++                : 'bg-[#313338] text-gray-400 hover:bg-[#5865f2] hover:text-white hover:rounded-[16px] rounded-[24px]'
++            }`}
++            title={name}
++          >
++            {initial}
++          </button>
++        </div>
++      );
++    });
++  }, [networks, selected, hovered, handleSelect, handleHover]);
++
+   return (
+     <div className="w-[72px] bg-[#1e2024] flex flex-col items-center py-3 gap-2 overflow-y-auto flex-shrink-0">
+       {/* Home / default button */}
+       <button
+-        onClick={() => networks.length > 0 && onSelect(networks[0])}
++        onClick={() => networks.length > 0 && handleSelect(networks[0])}
+         className={`w-12 h-12 rounded-[24px] flex items-center justify-center text-sm font-semibold transition-all duration-200 ${
+           selected === '' ? 'bg-[#5865f2] text-white rounded-[16px]' : 'bg-[#313338] text-gray-400 hover:bg-[#5865f2] hover:text-white hover:rounded-[16px]'
+         }`}
+@@ -25,34 +64,7 @@ export default function ServerSidebar({ networks, selected, onSelect, onCreate,
+ 
+       <div className="w-8 h-[2px] bg-[#35363c] rounded-full my-1" />
+ 
+-      {networks.map(name => {
+-        const initial = name.charAt(0).toUpperCase();
+-        const isSelected = selected === name;
+-        const isHovered = hovered === name;
+-        return (
+-          <div key={name} className="relative flex items-center">
+-            {/* Left indicator bar */}
+-            <div
+-              className={`absolute left-0 w-1 rounded-r-full bg-white transition-all duration-200 ${
+-                isSelected ? 'h-10' : isHovered ? 'h-5' : 'h-0'
+-              }`}
+-            />
+-            <button
+-              onClick={() => onSelect(name)}
+-              onMouseEnter={() => setHovered(name)}
+-              onMouseLeave={() => setHovered(null)}
+-              className={`w-12 h-12 flex items-center justify-center text-sm font-bold transition-all duration-200 ${
+-                isSelected
+-                  ? 'bg-[#5865f2] text-white rounded-[16px]'
+-                  : 'bg-[#313338] text-gray-400 hover:bg-[#5865f2] hover:text-white hover:rounded-[16px] rounded-[24px]'
+-              }`}
+-              title={name}
+-            >
+-              {initial}
+-            </button>
+-          </div>
+-        );
+-      })}
++      {networkButtons}
+ 
+       <div className="w-8 h-[2px] bg-[#35363c] rounded-full my-1" />
+ 
+@@ -80,3 +92,5 @@ export default function ServerSidebar({ networks, selected, onSelect, onCreate,
+     </div>
+   );
+ }
++
++export default memo(ServerSidebar);
+diff --git a/ui/src/components/SettingsModal.tsx b/ui/src/components/SettingsModal.tsx
+index 34fe1b1..641018f 100644
+--- a/ui/src/components/SettingsModal.tsx
++++ b/ui/src/components/SettingsModal.tsx
+@@ -1,4 +1,4 @@
+-import { useState } from 'react';
++import { useState, memo, useCallback, useMemo } from 'react';
+ import { X, Settings, User, Wifi, MessageSquare, FolderOpen, Shield, MapPin } from 'lucide-react';
+ import { Modal, Toggle as DesignSystemToggle } from '../design-system';
+ import type { AppSettings } from '../types';
+@@ -12,7 +12,7 @@ interface SettingsModalProps {
+   onClose: () => void;
+ }
+ 
+-export default function SettingsModal({ settings, networkInfo, onSave, onClose }: SettingsModalProps) {
++function SettingsModal({ settings, networkInfo, onSave, onClose }: SettingsModalProps) {
+   const [local, setLocal] = useState({
+     username: settings?.username || '',
+     avatarColor: settings?.avatarColor || '#5865f2',
+@@ -21,12 +21,24 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
+     minimizeToTray: settings?.minimizeToTray ?? true,
+   });
+ 
+-  const upd = <K extends keyof typeof local>(k: K, v: typeof local[K]) => setLocal(p => ({ ...p, [k]: v }));
++  const upd = useCallback(<K extends keyof typeof local>(k: K, v: typeof local[K]) => setLocal(p => ({ ...p, [k]: v })), [setLocal]);
+ 
+-  const handleSave = () => {
++  const handleSave = useCallback(() => {
+     onSave(local);
+     onClose();
+-  };
++  }, [local, onSave, onClose]);
++
++  const avatarButtons = useMemo(() => {
++    if (!local) return [];
++    return AVATAR_COLORS.map(color => (
++      <button
++        key={color}
++        onClick={() => upd('avatarColor', color)}
++        className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
++        style={{ backgroundColor: color }}
++      />
++    ));
++  }, [local, upd]);
+ 
+   return (
+     <Modal title="Settings" onClose={onClose}>
+@@ -83,14 +95,7 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
+               <div>
+                 <label className="text-xs text-gray-400 mb-2 block">Avatar Color</label>
+                 <div className="flex gap-2">
+-                  {AVATAR_COLORS.map(color => (
+-                    <button
+-                      key={color}
+-                      onClick={() => upd('avatarColor', color)}
+-                      className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
+-                      style={{ backgroundColor: color }}
+-                    />
+-                  ))}
++                  {avatarButtons}
+                 </div>
+               </div>
+             </section>
+@@ -133,16 +138,30 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
+   );
+ }
+ 
+-function InfoRow({ label, value }: { label: string; value: string }) {
++const InfoRow = memo(function InfoRow({ label, value }: { label: string; value: string }) {
+   return (
+     <div className="flex items-center justify-between">
+       <span className="text-xs text-gray-500">{label}</span>
+       <span className="text-xs text-gray-300 font-mono">{value}</span>
+     </div>
+   );
+-}
++});
++
++const SettingsToggle = memo(function SettingsToggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
++  return (
++    <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
++      <div className="flex items-center gap-2 text-sm text-gray-300">
++        {icon}
++        <span>{label}</span>
++      </div>
++      <DesignSystemToggle label={label} onChange={onChange}>
++        {value ? 'On' : 'Off'}
++      </DesignSystemToggle>
++    </div>
++  );
++});
+ 
+-function SettingsToggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
++export default memo(SettingsModal);
+   return (
+     <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
+       <div className="flex items-center gap-2 text-sm text-gray-300">
+diff --git a/ui/src/components/SettingsPanel.tsx b/ui/src/components/SettingsPanel.tsx
+index 7566d00..a33c5aa 100644
+--- a/ui/src/components/SettingsPanel.tsx
++++ b/ui/src/components/SettingsPanel.tsx
+@@ -1,13 +1,30 @@
+ import { AppSettings } from '../types';
+ import { Settings, X, Save, Plus, Trash2 } from 'lucide-react';
+-import { useState } from 'react';
++import { useState, memo, useCallback } from 'react';
+ 
+ interface Props { settings: AppSettings; onSave: (s: Partial<AppSettings>) => void; onClose: () => void; }
+ 
+-export default function SettingsPanel({ settings, onSave, onClose }: Props) {
++function SettingsPanel({ settings, onSave, onClose }: Props) {
+   const [local, setLocal] = useState({ ...settings });
+   const [nb, setNb] = useState('');
+-  const upd = <K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setLocal(p => ({ ...p, [k]: v }));
++  const upd = useCallback(<K extends keyof AppSettings>(k: K, v: AppSettings[K]) => setLocal(p => ({ ...p, [k]: v })), [setLocal]);
++
++  const handleSave = useCallback(() => {
++    onSave(local);
++    onClose();
++  }, [local, onSave, onClose]);
++
++  const handleAddNode = useCallback(() => {
++    if (nb.trim()) {
++      upd('dhtBootstrapNodes', [...local.dhtBootstrapNodes, nb.trim()]);
++      setNb('');
++    }
++  }, [nb, upd, local.dhtBootstrapNodes]);
++
++  const handleRemoveNode = useCallback((i: number) => {
++    upd('dhtBootstrapNodes', local.dhtBootstrapNodes.filter((_, j) => j !== i));
++  }, [upd, local.dhtBootstrapNodes]);
++
+   return (
+     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
+       <div className="w-full max-w-lg bg-[#1a1f2e] border border-white/10 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+@@ -41,13 +58,13 @@ export default function SettingsPanel({ settings, onSave, onClose }: Props) {
+               {local.dhtBootstrapNodes.map((node, i) => (
+                 <div key={i} className="flex items-center gap-2">
+                   <code className="flex-1 text-xs text-gray-300 bg-white/5 border border-white/10 rounded-lg px-3 py-2 font-mono">{node}</code>
+-                  <button onClick={() => upd('dhtBootstrapNodes', local.dhtBootstrapNodes.filter((_, j) => j !== i))} className="p-1 rounded text-gray-500 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
++                   <button onClick={() => handleRemoveNode(i)} className="p-1 rounded text-gray-500 hover:text-red-400 transition-colors"><Trash2 size={13} /></button>
+                 </div>
+               ))}
+             </div>
+             <div className="flex gap-2">
+-              <input type="text" placeholder="host:port" value={nb} onChange={e => setNb(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && nb.trim()) { upd('dhtBootstrapNodes', [...local.dhtBootstrapNodes, nb.trim()]); setNb(''); }}} className="flex-1 field-input font-mono" />
+-              <button onClick={() => { if (nb.trim()) { upd('dhtBootstrapNodes', [...local.dhtBootstrapNodes, nb.trim()]); setNb(''); }}} className="px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 transition-colors"><Plus size={14} /></button>
++               <input type="text" placeholder="host:port" value={nb} onChange={e => setNb(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && nb.trim()) { handleAddNode(); }}} className="flex-1 field-input font-mono" />
++               <button onClick={handleAddNode} className="px-3 py-2 rounded-lg bg-white/5 border border-white/10 text-gray-300 hover:bg-white/10 transition-colors"><Plus size={14} /></button>
+             </div>
+           </Sec>
+           <Sec title="Logging">
+@@ -63,14 +80,31 @@ export default function SettingsPanel({ settings, onSave, onClose }: Props) {
+         </div>
+         <div className="px-6 py-4 border-t border-white/5 flex justify-end gap-3 flex-shrink-0">
+           <button onClick={onClose} className="px-4 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors border border-white/10">Cancel</button>
+-          <button onClick={() => { onSave(local); onClose(); }} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"><Save size={13} />Save Settings</button>
++          <button onClick={handleSave} className="flex items-center gap-2 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors"><Save size={13} />Save Settings</button>
+         </div>
+       </div>
+     </div>
+   );
+ }
+ 
+-function Sec({ title, children }: { title: string; children: React.ReactNode }) {
++const Sec = memo(function Sec({ title, children }: { title: string; children: React.ReactNode }) {
++  return <div><div className="text-[11px] uppercase tracking-widest text-gray-500 font-semibold mb-3">{title}</div><div className="space-y-3">{children}</div></div>;
++});
++const Row = memo(function Row({ label, children }: { label: string; children: React.ReactNode }) {
++  return <div className="flex items-center gap-3"><label className="text-xs text-gray-400 w-40 flex-shrink-0">{label}</label><div className="flex-1">{children}</div></div>;
++});
++const Tog = memo(function Tog({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
++  return (
++    <div className="flex items-center justify-between">
++      <span className="text-xs text-gray-300">{label}</span>
++      <button onClick={() => onChange(!value)} className={`w-9 h-5 rounded-full transition-colors relative ${value ? 'bg-blue-500' : 'bg-gray-700'}`}>
++        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${value ? 'translate-x-4' : 'translate-x-0.5'}`} />
++      </button>
++    </div>
++  );
++});
++
++export default memo(SettingsPanel);
+   return <div><div className="text-[11px] uppercase tracking-widest text-gray-500 font-semibold mb-3">{title}</div><div className="space-y-3">{children}</div></div>;
+ }
+ function Row({ label, children }: { label: string; children: React.ReactNode }) {
+diff --git a/ui/src/components/Sidebar.tsx b/ui/src/components/Sidebar.tsx
+index c37105e..82dc015 100644
+--- a/ui/src/components/Sidebar.tsx
++++ b/ui/src/components/Sidebar.tsx
+@@ -1,5 +1,6 @@
+ import { Network, NetworkStatus } from '../types';
+ import { Shield, Wifi, WifiOff, Users, Plus, LogIn, ChevronRight, Lock } from 'lucide-react';
++import { memo, useMemo, useCallback } from 'react';
+ 
+ interface Props {
+   networks: Network[];
+@@ -15,7 +16,7 @@ const statusDot: Record<NetworkStatus, string> = {
+   degraded: 'bg-amber-400',
+ };
+ 
+-export default function Sidebar({ networks, selectedId, onSelect, onCreateNetwork, onJoinNetwork }: Props) {
++function Sidebar({ networks, selectedId, onSelect, onCreateNetwork, onJoinNetwork }: Props) {
+   return (
+     <aside className="w-64 bg-[#1a1f2e] flex flex-col border-r border-white/5 select-none">
+       <div className="px-5 py-4 border-b border-white/5 flex items-center gap-3">
+@@ -70,3 +71,5 @@ export default function Sidebar({ networks, selectedId, onSelect, onCreateNetwor
+     </aside>
+   );
+ }
++
++export default memo(Sidebar);
+diff --git a/ui/src/components/StatsBar.tsx b/ui/src/components/StatsBar.tsx
+index 1640700..2e14fdd 100644
+--- a/ui/src/components/StatsBar.tsx
++++ b/ui/src/components/StatsBar.tsx
+@@ -1,21 +1,26 @@
+ import { TunnelStats } from '../types';
+ import { ArrowUp, ArrowDown, Cpu, Zap } from 'lucide-react';
++import { memo, useMemo } from 'react';
+ 
+ interface Props { stats: TunnelStats; }
+ 
+ function fmt(b: number) { if (b < 1048576) return `${(b/1024).toFixed(1)} KB`; return `${(b/1048576).toFixed(1)} MB`; }
+ 
+-export default function StatsBar({ stats }: Props) {
+-  const up = stats.uptime > 0 ? Math.round(stats.bytesSent / stats.uptime) : 0;
+-  const down = stats.uptime > 0 ? Math.round(stats.bytesReceived / stats.uptime) : 0;
++function StatsBar({ stats }: Props) {
++  const statsData = useMemo(() => {
++    const up = stats.uptime > 0 ? Math.round(stats.bytesSent / stats.uptime) : 0;
++    const down = stats.uptime > 0 ? Math.round(stats.bytesReceived / stats.uptime) : 0;
++    return [
++      {icon:<ArrowUp size={11} className="text-blue-400"/>,label:'Upload',value:`${fmt(up)}/s`,sub:fmt(stats.bytesSent),color:'text-blue-300'},
++      {icon:<ArrowDown size={11} className="text-emerald-400"/>,label:'Download',value:`${fmt(down)}/s`,sub:fmt(stats.bytesReceived),color:'text-emerald-300'},
++      {icon:<Zap size={11} className="text-amber-400"/>,label:'Packets',value:stats.packetsSent.toLocaleString(),sub:`${stats.packetsReceived.toLocaleString()} rx`,color:'text-amber-300'},
++      {icon:<Cpu size={11} className="text-gray-400"/>,label:'Protocol',value:'UDP / DHT',sub:'NAT Traversal',color:'text-gray-300'},
++    ];
++  }, [stats]);
++
+   return (
+     <div className="flex items-center gap-4 px-6 py-3 bg-[#161b28] border-t border-white/5">
+-      {[
+-        {icon:<ArrowUp size={11} className="text-blue-400"/>,label:'Upload',value:`${fmt(up)}/s`,sub:fmt(stats.bytesSent),color:'text-blue-300'},
+-        {icon:<ArrowDown size={11} className="text-emerald-400"/>,label:'Download',value:`${fmt(down)}/s`,sub:fmt(stats.bytesReceived),color:'text-emerald-300'},
+-        {icon:<Zap size={11} className="text-amber-400"/>,label:'Packets',value:stats.packetsSent.toLocaleString(),sub:`${stats.packetsReceived.toLocaleString()} rx`,color:'text-amber-300'},
+-        {icon:<Cpu size={11} className="text-gray-400"/>,label:'Protocol',value:'UDP / DHT',sub:'NAT Traversal',color:'text-gray-300'},
+-      ].map((s, i) => (
++      {statsData.map((s, i) => (
+         <>
+           {i > 0 && <div key={`sep-${i}`} className="w-px h-6 bg-white/5" />}
+           <div key={i} className="flex items-center gap-2">
+@@ -33,3 +38,5 @@ export default function StatsBar({ stats }: Props) {
+     </div>
+   );
+ }
++
++export default memo(StatsBar);
+diff --git a/ui/src/components/Titlebar.tsx b/ui/src/components/Titlebar.tsx
+index 1cc3ffd..62401b9 100644
+--- a/ui/src/components/Titlebar.tsx
++++ b/ui/src/components/Titlebar.tsx
+@@ -1,9 +1,10 @@
+ import { Shield, Settings, Bell, Wifi, HelpCircle } from 'lucide-react';
+ import { AppSettings } from '../types';
++import { memo } from 'react';
+ 
+ interface Props { settings: AppSettings; onOpenSettings: () => void; connectionCount: number; }
+ 
+-export default function Titlebar({ settings, onOpenSettings, connectionCount }: Props) {
++function Titlebar({ settings, onOpenSettings, connectionCount }: Props) {
+   return (
+     <div className="h-11 bg-[#131826] border-b border-white/5 flex items-center px-4 gap-3 flex-shrink-0 select-none">
+       <div className="flex items-center gap-2">
+@@ -30,3 +31,5 @@ export default function Titlebar({ settings, onOpenSettings, connectionCount }:
+     </div>
+   );
+ }
++
++export default memo(Titlebar);
+diff --git a/ui/src/design-system/Button.tsx b/ui/src/design-system/Button.tsx
+index 07ada2a..56a8551 100644
+--- a/ui/src/design-system/Button.tsx
++++ b/ui/src/design-system/Button.tsx
+@@ -1,11 +1,12 @@
+ import { cn } from './cn';
++import { memo } from 'react';
+ 
+ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+   size?: 'sm' | 'md' | 'lg';
+ }
+ 
+-function Button({ children, variant = 'primary', size = 'md', disabled = false, className, ...props }: ButtonProps) {
++const Button = memo(function Button({ children, variant = 'primary', size = 'md', disabled = false, className, ...props }: ButtonProps) {
+   const baseStyles = 'inline-flex items-center justify-center font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#313338] rounded-lg';
+   
+   const variants = {
+@@ -36,7 +37,7 @@ function Button({ children, variant = 'primary', size = 'md', disabled = false,
+       {children}
+     </button>
+   );
+-}
++});
+ 
+ export { Button };
+ export type { ButtonProps };
+diff --git a/ui/src/design-system/Input.tsx b/ui/src/design-system/Input.tsx
+index bcf1e52..76fdf48 100644
+--- a/ui/src/design-system/Input.tsx
++++ b/ui/src/design-system/Input.tsx
+@@ -1,11 +1,12 @@
+ import { cn } from './cn';
++import { memo } from 'react';
+ 
+ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
+   label?: string;
+   error?: string;
+ }
+ 
+-function Input({ label, error, className, ...props }: InputProps) {
++const Input = memo(function Input({ label, error, className, ...props }: InputProps) {
+   return (
+     <div className="space-y-1">
+       {label && (
+@@ -32,7 +33,7 @@ function Input({ label, error, className, ...props }: InputProps) {
+       )}
+     </div>
+   );
+-}
++});
+ 
+ export { Input };
+ export type { InputProps };
+diff --git a/ui/src/design-system/Modal.tsx b/ui/src/design-system/Modal.tsx
+index 4573401..446d6f7 100644
+--- a/ui/src/design-system/Modal.tsx
++++ b/ui/src/design-system/Modal.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef } from 'react';
++import { useEffect, useRef, memo } from 'react';
+ 
+ interface Props {
+   children: React.ReactNode;
+@@ -6,7 +6,7 @@ interface Props {
+   onClose: () => void;
+ }
+ 
+-export default function Modal({ children, title, onClose }: Props) {
++function Modal({ children, title, onClose }: Props) {
+   const ref = useRef<HTMLDivElement>(null);
+ 
+   useEffect(() => {
+@@ -44,4 +44,6 @@ export default function Modal({ children, title, onClose }: Props) {
+   );
+ }
+ 
++export default memo(Modal);
++
+ export type ModalProps = Props;
+diff --git a/ui/src/design-system/Skeleton.tsx b/ui/src/design-system/Skeleton.tsx
+index 9a75b2d..a3589bc 100644
+--- a/ui/src/design-system/Skeleton.tsx
++++ b/ui/src/design-system/Skeleton.tsx
+@@ -1,7 +1,8 @@
+ import { cn } from './cn';
++import { memo } from 'react';
+ import Spinner from './Spinner';
+ 
+-export function Skeleton({ className, animation = 'pulse' }: { className?: string; animation?: 'pulse' | 'wave' }) {
++const Skeleton = memo(function Skeleton({ className, animation = 'pulse' }: { className?: string; animation?: 'pulse' | 'wave' }) {
+   return (
+     <div
+       className={cn(
+@@ -11,9 +12,9 @@ export function Skeleton({ className, animation = 'pulse' }: { className?: strin
+       )}
+     />
+   );
+-}
++});
+ 
+-export function CardSkeleton({ className }: { className?: string }) {
++const CardSkeleton = memo(function CardSkeleton({ className }: { className?: string }) {
+   return (
+     <div className={cn('bg-[#1e1f22] rounded-xl p-4 space-y-3', className)}>
+       <Skeleton className="h-4 w-1/2" />
+@@ -21,9 +22,9 @@ export function CardSkeleton({ className }: { className?: string }) {
+       <Skeleton className="h-4 w-2/3" />
+     </div>
+   );
+-}
++});
+ 
+-export function ListSkeleton({ count = 3, className }: { count?: number; className?: string }) {
++const ListSkeleton = memo(function ListSkeleton({ count = 3, className }: { count?: number; className?: string }) {
+   return (
+     <div className={cn('space-y-2', className)}>
+       {Array.from({ length: count }).map((_, i) => (
+@@ -37,4 +38,6 @@ export function ListSkeleton({ count = 3, className }: { count?: number; classNa
+       ))}
+     </div>
+   );
+-}
++});
++
++export { Skeleton, CardSkeleton, ListSkeleton };
+diff --git a/ui/src/design-system/Spinner.tsx b/ui/src/design-system/Spinner.tsx
+index c4bf036..4982d63 100644
+--- a/ui/src/design-system/Spinner.tsx
++++ b/ui/src/design-system/Spinner.tsx
+@@ -1,4 +1,6 @@
+-export function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
++import { memo } from 'react';
++
++export const Spinner = memo(function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
+   const sizes = {
+     sm: 'w-4 h-4 border-2',
+     md: 'w-8 h-8 border-3',
+@@ -11,7 +13,7 @@ export function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg';
+       role="status"
+       aria-label="Loading"
+     >
+-      <span className="sr-only">Loading...</span>
+-    </div>
+-  );
+-}
++        <span className="sr-only">Loading...</span>
++      </div>
++    );
++});
+diff --git a/ui/src/design-system/Toggle.tsx b/ui/src/design-system/Toggle.tsx
+index 02c63de..166ed2a 100644
+--- a/ui/src/design-system/Toggle.tsx
++++ b/ui/src/design-system/Toggle.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef, useState } from 'react';
++import { useEffect, useRef, useState, memo } from 'react';
+ import { cn } from './cn';
+ 
+ interface ToggleProps {
+@@ -8,7 +8,7 @@ interface ToggleProps {
+   onChange?: (value: boolean) => void;
+ }
+ 
+-function Toggle({ children, variant = 'default', label, onChange }: ToggleProps) {
++const Toggle = memo(function Toggle({ children, variant = 'default', label, onChange }: ToggleProps) {
+   const [enabled, setEnabled] = useState(false);
+   const buttonRef = useRef<HTMLButtonElement>(null);
+ 
+@@ -60,9 +60,13 @@ function Toggle({ children, variant = 'default', label, onChange }: ToggleProps)
+       {children && (
+         <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
+       )}
++      </button>
++      {children && (
++        <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
++      )}
+     </button>
+   );
+-}
++});
+ 
+ export { Toggle };
+ export type { ToggleProps };
+diff --git a/ui/src/hooks/useBackend.ts b/ui/src/hooks/useBackend.ts
+index 28433ba..16ef840 100644
+--- a/ui/src/hooks/useBackend.ts
++++ b/ui/src/hooks/useBackend.ts
+@@ -59,6 +59,10 @@ export function useBackend() {
+   const [settings, setSettings] = useState<AppSettings | null>(null);
+   const [inviteCode, setInviteCode] = useState<string | null>(null);
+   const [transfers, setTransfers] = useState<Array<{id: string; fileName: string; fileSize: number; bytesTransferred: number; progress: number; status: string; targetIp: string}>>([]);
++  
++  const [channelCursors, setChannelCursors] = useState<Record<string, {first: string|null; last: string|null}>>({});
++  const [channelHasMorePrev, setChannelHasMorePrev] = useState<Record<string, boolean>>({});
++  const [channelHasMoreNext, setChannelHasMoreNext] = useState<Record<string, boolean>>({});
+   const wsRef = useRef<WebSocket | null>(null);
+   const reconnectTimer = useRef<number | undefined>(undefined);
+   const logIdRef = useRef(100);
+@@ -132,7 +136,7 @@ export function useBackend() {
+             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
+           } else if (data.event === 'dm_message') {
+             const msg: ChannelMessage = {
+-              id: String(msgIdRef.current++),
++              id: data.data.id || String(msgIdRef.current++),
+               channel: `dm-${data.data.sender}`,
+               sender: data.data.sender,
+               senderName: data.data.senderName || data.data.sender,
+@@ -140,17 +144,23 @@ export function useBackend() {
+               timestamp: new Date(data.data.timestamp || Date.now()),
+               isDM: true,
+             };
+-            setMessages(prev => [...prev, msg]);
++            setMessages(prev => {
++              if (prev.some(m => m.id === msg.id)) return prev;
++              return [...prev, msg];
++            });
+           } else if (data.event === 'channel_message') {
+             const msg: ChannelMessage = {
+-              id: String(msgIdRef.current++),
++              id: data.data.id || String(msgIdRef.current++),
+               channel: data.data.channel,
+               sender: data.data.sender,
+               senderName: data.data.senderName || data.data.sender,
+               text: data.data.text,
+               timestamp: new Date(data.data.timestamp || Date.now()),
+             };
+-            setMessages(prev => [...prev, msg]);
++            setMessages(prev => {
++              if (prev.some(m => m.id === msg.id)) return prev;
++              return [...prev, msg];
++            });
+           } else if (data.event === 'channel_created') {
+             const ch: Channel = {
+               id: data.data.id || data.data.name,
+@@ -190,15 +200,34 @@ export function useBackend() {
+               isDefault: c.isDefault,
+             })));
+           } else if (data.messages !== undefined && Array.isArray(data.messages)) {
+-            setMessages(data.messages.map((m: ChannelMessage, i: number) => ({
+-              id: m.id || String(msgIdRef.current++),
+-              channel: m.channel,
+-              sender: m.sender,
+-              senderName: m.senderName || m.sender,
+-              text: m.text,
+-              timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+-              isDM: m.isDM,
+-            })));
++            const channel = data.messages[0]?.channel || 'general';
++            setMessages(prev => {
++              const existingIds = new Set(prev.map(m => m.id));
++              const newMessages = data.messages
++                .map((m: ChannelMessage, i: number) => ({
++                  id: m.id || String(msgIdRef.current++),
++                  channel: m.channel,
++                  sender: m.sender,
++                  senderName: m.senderName || m.sender,
++                  text: m.text,
++                  timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
++                  isDM: m.isDM,
++                }))
++                .filter(m => !existingIds.has(m.id));
++              
++              if (newMessages.length === 0) return prev;
++              return [...prev, ...newMessages];
++            });
++            
++            if (data.pagination) {
++              setChannelCursors(prev => ({ ...prev, [channel]: {
++                first: data.pagination.firstCursor ?? prev[channel]?.first ?? null,
++                last: data.pagination.lastCursor ?? prev[channel]?.last ?? null,
++              } }));
++              setChannelHasMorePrev(prev => ({ ...prev, [channel]: data.pagination.hasPrev ?? false }));
++              setChannelHasMoreNext(prev => ({ ...prev, [channel]: data.pagination.hasNext ?? false }));
++            }
++          }
+           } else if (data.networks !== undefined && Array.isArray(data.networks)) {
+             setKnownNetworks(data.networks);
+           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
+@@ -332,8 +361,8 @@ export function useBackend() {
+     addLog('warn', `Deleted channel: #${name}`, 'CHANNEL');
+   }, [sendAction, addLog]);
+ 
+-  const getMessages = useCallback((channel: string) => {
+-    sendAction('get_messages', { channel });
++  const getMessages = useCallback((channel: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
++    sendAction('get_messages', { channel, cursor, direction });
+   }, [sendAction]);
+ 
+   const sendMessage = useCallback((channel: string, text: string) => {
+@@ -344,8 +373,8 @@ export function useBackend() {
+     sendAction('send_dm', { peerId, text });
+   }, [sendAction]);
+ 
+-  const getDM = useCallback((peerId: string) => {
+-    sendAction('get_dm', { peerId });
++  const getDM = useCallback((peerId: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
++    sendAction('get_dm', { peerId, cursor, direction });
+   }, [sendAction]);
+ 
+   const getDMConversations = useCallback(() => {
+@@ -431,6 +460,9 @@ export function useBackend() {
+     settings,
+     inviteCode,
+     transfers,
++    channelCursors,
++    channelHasMorePrev,
++    channelHasMoreNext,
+     addLog,
+     connectToPeer,
+     pingPeer,
+diff --git a/ui/src/hooks/useToast.tsx b/ui/src/hooks/useToast.tsx
+index e45ff6c..43724a2 100644
+--- a/ui/src/hooks/useToast.tsx
++++ b/ui/src/hooks/useToast.tsx
+@@ -1,4 +1,4 @@
+-import { useState, useEffect } from 'react';
++import { useState, useEffect, memo, useMemo } from 'react';
+ 
+ interface Toast {
+   id: string;
+@@ -22,10 +22,15 @@ export function useToast() {
+   return { toasts, addToast, removeToast };
+ }
+ 
+-export default function ToastContainer({ toasts }: { toasts: Toast[] }) {
++function ToastContainer({ toasts }: { toasts: Toast[] }) {
++  const sortedToasts = useMemo(() => {
++    if (!toasts) return [];
++    return toasts;
++  }, [toasts]);
++
+   return (
+     <div className="fixed bottom-4 right-4 z-[200] flex flex-col gap-2 pointer-events-none">
+-      {toasts.map((toast) => (
++      {sortedToasts.map((toast) => (
+         <div
+           key={toast.id}
+           role="alert"
+@@ -43,3 +48,5 @@ export default function ToastContainer({ toasts }: { toasts: Toast[] }) {
+     </div>
+   );
+ }
++
++export default memo(ToastContainer);
+diff --git a/ui/src/types/index.ts b/ui/src/types/index.ts
+index 60e875a..a1365e6 100644
+--- a/ui/src/types/index.ts
++++ b/ui/src/types/index.ts
+@@ -9,6 +9,7 @@ export interface Peer {
+   port?: number;
+   status: PeerStatus;
+   latency?: number;
++  jitterMs?: number;
+   os?: string;
+   lastSeen?: Date;
+   isOwner?: boolean;
+@@ -29,6 +30,7 @@ export interface Network {
+   maxMembers: number;
+   encryption: 'AES-256' | 'ChaCha20';
+   dhtBootstrap: string[];
++  isDefault?: boolean;
+ }
+ 
+ export interface DHTNode {
+@@ -36,6 +38,7 @@ export interface DHTNode {
+   ip: string;
+   port: number;
+   lastSeen: Date;
++  isAlive?: boolean;
+ }
+ 
+ export interface TunnelStats {
+@@ -48,6 +51,7 @@ export interface TunnelStats {
+ 
+ export interface AppSettings {
+   username: string;
++  avatarColor: string;
+   autoConnect: boolean;
+   startWithWindows: boolean;
+   minimizeToTray: boolean;
+@@ -58,6 +62,7 @@ export interface AppSettings {
+   dhtBootstrapNodes: string[];
+   tapAdapterName: string;
+   logLevel: 'debug' | 'info' | 'warn' | 'error';
++  unreadCounts?: Record<string, number>;
+ }
+ 
+ export interface LogEntry {
+@@ -66,4 +71,55 @@ export interface LogEntry {
+   level: 'debug' | 'info' | 'warn' | 'error';
+   message: string;
+   source?: string;
++}
++
++export interface ChannelMessage {
++  id: string;
++  channelId: string;
++  senderId: string;
++  senderName: string;
++  text: string;
++  timestamp: Date;
++  isDM?: boolean;
++}
++
++export interface Channel {
++  id: string;
++  networkId: string;
++  name: string;
++  description?: string;
++  type: 'text' | 'voice';
++  createdAt: Date;
++  isDefault?: boolean;
++}
++
++export interface DMConversation {
++  id: string;
++  peerId: string;
++  peerName: string;
++  peerIp: string;
++  lastMessage?: string;
++  lastMessageTime?: Date;
++  unreadCount?: number;
++}
++
++export interface Friend {
++  id: string;
++  peerId: string;
++  peerName: string;
++  virtualIp: string;
++  displayName: string;
++  isOnline?: boolean;
++  lastSeen?: Date;
++}
++
++export interface DHTDetail {
++  nodeId: string;
++  virtualIp: string;
++  network: string;
++  peerCount: number;
++  dhtCount: number;
++  uptime: number;
++  bytesSent: number;
++  bytesReceived: number;
+ }
+\ No newline at end of file

@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, memo, useMemo, useCallback } from 'react';
 
 const EMOJI_CATEGORIES = [
   {
@@ -38,11 +38,19 @@ interface EmojiPickerProps {
   onClose: () => void;
 }
 
-export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
+function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
   const [selectedCategory, setSelectedCategory] = useState(0);
   const [search, setSearch] = useState('');
   const [recent, setRecent] = useState<string[]>([]);
   const ref = useRef<HTMLDivElement>(null);
+
+  const handleSelect = useCallback((emoji: string) => {
+    onSelect(emoji);
+    const updated = [emoji, ...recent.filter(e => e !== emoji)].slice(0, 20);
+    setRecent(updated);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
+    onClose();
+  }, [onSelect, recent, onClose]);
 
   useEffect(() => {
     try {
@@ -59,17 +67,9 @@ export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
     return () => document.removeEventListener('mousedown', handler);
   }, [onClose]);
 
-  const handleSelect = (emoji: string) => {
-    onSelect(emoji);
-    const updated = [emoji, ...recent.filter(e => e !== emoji)].slice(0, 20);
-    setRecent(updated);
-    localStorage.setItem(RECENT_KEY, JSON.stringify(updated));
-    onClose();
-  };
-
-  const filteredEmojis = search
+  const filteredEmojis = useMemo(() => search
     ? EMOJI_CATEGORIES.flatMap(c => c.emojis).filter(e => e.includes(search))
-    : EMOJI_CATEGORIES[selectedCategory].emojis;
+    : EMOJI_CATEGORIES[selectedCategory].emojis, [search, selectedCategory]);
 
   return (
     <div ref={ref} className="absolute bottom-full left-0 mb-2 w-[352px] bg-[#2b2d31] border border-[#1f2023] rounded-lg shadow-xl z-50 overflow-hidden">
@@ -135,3 +135,5 @@ export default function EmojiPicker({ onSelect, onClose }: EmojiPickerProps) {
     </div>
   );
 }
+
+export default memo(EmojiPicker);

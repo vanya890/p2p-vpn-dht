@@ -1,7 +1,8 @@
 import { cn } from './cn';
+import { memo } from 'react';
 import Spinner from './Spinner';
 
-export function Skeleton({ className, animation = 'pulse' }: { className?: string; animation?: 'pulse' | 'wave' }) {
+const Skeleton = memo(function Skeleton({ className, animation = 'pulse' }: { className?: string; animation?: 'pulse' | 'wave' }) {
   return (
     <div
       className={cn(
@@ -11,9 +12,9 @@ export function Skeleton({ className, animation = 'pulse' }: { className?: strin
       )}
     />
   );
-}
+});
 
-export function CardSkeleton({ className }: { className?: string }) {
+const CardSkeleton = memo(function CardSkeleton({ className }: { className?: string }) {
   return (
     <div className={cn('bg-[#1e1f22] rounded-xl p-4 space-y-3', className)}>
       <Skeleton className="h-4 w-1/2" />
@@ -21,9 +22,9 @@ export function CardSkeleton({ className }: { className?: string }) {
       <Skeleton className="h-4 w-2/3" />
     </div>
   );
-}
+});
 
-export function ListSkeleton({ count = 3, className }: { count?: number; className?: string }) {
+const ListSkeleton = memo(function ListSkeleton({ count = 3, className }: { count?: number; className?: string }) {
   return (
     <div className={cn('space-y-2', className)}>
       {Array.from({ length: count }).map((_, i) => (
@@ -37,4 +38,6 @@ export function ListSkeleton({ count = 3, className }: { count?: number; classNa
       ))}
     </div>
   );
-}
+});
+
+export { Skeleton, CardSkeleton, ListSkeleton };

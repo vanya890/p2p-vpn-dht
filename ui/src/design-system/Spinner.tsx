@@ -1,4 +1,6 @@
-export function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
+import { memo } from 'react';
+
+export const Spinner = memo(function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg'; className?: string }) {
   const sizes = {
     sm: 'w-4 h-4 border-2',
     md: 'w-8 h-8 border-3',
@@ -11,7 +13,7 @@ export function Spinner({ size = 'md', className }: { size?: 'sm' | 'md' | 'lg';
       role="status"
       aria-label="Loading"
     >
-      <span className="sr-only">Loading...</span>
-    </div>
-  );
-}
+        <span className="sr-only">Loading...</span>
+      </div>
+    );
+});

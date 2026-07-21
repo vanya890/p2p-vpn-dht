@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo, useCallback, memo } from 'react';
 import { Hash, Plus, ChevronDown, ChevronRight, Settings, Trash2, Headphones, Volume2, VolumeX, Mic, MicOff, X, Users, MessageCircle, UserPlus, Copy, Check } from 'lucide-react';
 import type { Channel, DMConversation } from '../types';
 
@@ -20,7 +20,7 @@ interface ChannelSidebarProps {
   onShowInvite: () => void;
 }
 
-export default function ChannelSidebar({
+function ChannelSidebar({
   networkName, channels, selectedChannel, onSelectChannel, onCreateChannel, onDeleteChannel,
   dmConversations, onSelectDM, selectedDM, onOpenSettings, username, avatarColor, unreadCounts, inviteCode, onShowInvite,
 }: ChannelSidebarProps) {
@@ -30,7 +30,7 @@ export default function ChannelSidebar({
   const [newName, setNewName] = useState('');
   const [channelMenu, setChannelMenu] = useState<string | null>(null);
 
-  const handleCreate = () => {
+  const handleCreate = useCallback(() => {
     const trimmed = newName.trim().toLowerCase().replace(/\s+/g, '-');
     if (trimmed) {
       onCreateChannel(trimmed);
@@ -38,6 +38,27 @@ export default function ChannelSidebar({
       setCreating(false);
     }
   };
+
+  const unreadCountsList = useMemo(() => Object.entries(unreadCounts), [unreadCounts]);
+
+  const handleCreate = useCallback(() => {
+    const trimmed = newName.trim().toLowerCase().replace(/\s+/g, '-');
+    if (trimmed) {
+      onCreateChannel(trimmed);
+      setNewName('');
+      setCreating(false);
+    }
+  }, [newName, onCreateChannel]);
+
+  const filteredDMs = useMemo(() => {
+    if (!dmConversations) return [];
+    return dmConversations.filter(conv => conv.peerName.toLowerCase().includes(''));
+  }, [dmConversations]);
+
+  const filteredChannels = useMemo(() => {
+    if (!channels) return [];
+    return channels.filter(ch => ch.name.toLowerCase().includes(''));
+  }, [channels]);
 
   return (
     <div className="w-60 bg-[#2b2d31] flex flex-col flex-shrink-0">
@@ -75,10 +96,10 @@ export default function ChannelSidebar({
 
           {!dmCollapsed && (
             <>
-              {dmConversations.length === 0 && (
+              {filteredDMs.length === 0 && (
                 <div className="px-2 py-1.5 text-[12px] text-gray-600">No conversations</div>
               )}
-              {dmConversations.map(conv => (
+              {filteredDMs.map(conv => (
                 <button
                   key={conv.peerId}
                   onClick={() => onSelectDM(conv.peerId, conv.peerName)}
@@ -117,7 +138,7 @@ export default function ChannelSidebar({
             </span>
           </button>
 
-          {!channelsCollapsed && channels.map(ch => (
+          {!channelsCollapsed && filteredChannels.map(ch => (
             <div key={ch.id} className="relative">
               <button
                 onClick={() => onSelectChannel(ch.name)}
@@ -237,3 +258,5 @@ export default function ChannelSidebar({
     </div>
   );
 }
+
+export default memo(ChannelSidebar);

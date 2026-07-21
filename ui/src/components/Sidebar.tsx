@@ -1,5 +1,6 @@
 import { Network, NetworkStatus } from '../types';
 import { Shield, Wifi, WifiOff, Users, Plus, LogIn, ChevronRight, Lock } from 'lucide-react';
+import { memo, useMemo, useCallback } from 'react';
 
 interface Props {
   networks: Network[];
@@ -15,7 +16,7 @@ const statusDot: Record<NetworkStatus, string> = {
   degraded: 'bg-amber-400',
 };
 
-export default function Sidebar({ networks, selectedId, onSelect, onCreateNetwork, onJoinNetwork }: Props) {
+function Sidebar({ networks, selectedId, onSelect, onCreateNetwork, onJoinNetwork }: Props) {
   return (
     <aside className="w-64 bg-[#1a1f2e] flex flex-col border-r border-white/5 select-none">
       <div className="px-5 py-4 border-b border-white/5 flex items-center gap-3">
@@ -70,3 +71,5 @@ export default function Sidebar({ networks, selectedId, onSelect, onCreateNetwor
     </aside>
   );
 }
+
+export default memo(Sidebar);

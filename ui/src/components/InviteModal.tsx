@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, memo, useCallback } from 'react';
 import { Link, Copy, Check } from 'lucide-react';
 import { Modal, Button } from '../design-system';
 
@@ -7,16 +7,16 @@ interface InviteModalProps {
   onClose: () => void;
 }
 
-export default function InviteModal({ inviteCode, onClose }: InviteModalProps) {
+function InviteModal({ inviteCode, onClose }: InviteModalProps) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = async () => {
+  const handleCopy = useCallback(async () => {
     if (inviteCode) {
       await navigator.clipboard.writeText(inviteCode);
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
-  };
+  }, [inviteCode]);
 
   return (
     <Modal title="Invite Friends" onClose={onClose}>
@@ -48,3 +48,5 @@ export default function InviteModal({ inviteCode, onClose }: InviteModalProps) {
     </Modal>
   );
 }
+
+export default memo(InviteModal);

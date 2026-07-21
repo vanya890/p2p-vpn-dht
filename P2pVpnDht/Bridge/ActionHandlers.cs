@@ -44,10 +44,16 @@ public sealed class ActionHandlers
             try
             {
                 var parts = address.Split(':');
-                if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                if (parts.Length == 2 && 
+                    IPAddress.TryParse(parts[0], out var ipAddress) && 
+                    int.TryParse(parts[1], out var port))
                 {
-                    var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
+                    var ep = new IPEndPoint(ipAddress, port);
                     await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                }
+                else
+                {
+                    _logger.LogWarning("Invalid endpoint format: {Endpoint}", address);
                 }
             }
             catch (Exception ex)
@@ -271,26 +277,48 @@ public sealed class ActionHandlers
 
         if (!string.IsNullOrEmpty(filePath))
         {
+<<<<<<< HEAD
             string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
             var data = InviteFile.LoadFromFile(sanitizedPath);
             if (data == null) return _staticJsonCache["no_path"];
             var parsed = InviteFile.Parse(data);
             if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
             _ = Task.Run(async () =>
+=======
+            try
+>>>>>>> buttery-gas-origin/buttery-gas
             {
-                try
+                string sanitizedPath = InputSanitizer.SanitizeFilePath(filePath);
+                var data = InviteFile.LoadFromFile(sanitizedPath);
+                if (data == null) return _staticJsonCache["no_path"];
+                var parsed = InviteFile.Parse(data);
+                if (parsed == null) return JsonSerializer.Serialize(new { error = "Invalid or corrupted invite file" }, _jsonOptions);
+                _ = Task.Run(async () =>
                 {
-                    _node.NetworkStore.Add(parsed.Value.Network);
-                    var parts = parsed.Value.Endpoint.Split(':');
-                    if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                    try
                     {
-                        var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
-                        await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                        _node.NetworkStore.Add(parsed.Value.Network);
+                        var parts = parsed.Value.Endpoint.Split(':');
+                        if (parts.Length == 2 && 
+                            IPAddress.TryParse(parts[0], out var ipAddress) && 
+                            int.TryParse(parts[1], out var port))
+                        {
+                            var ep = new IPEndPoint(ipAddress, port);
+                            await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                        }
+                        else
+                        {
+                            _logger.LogWarning("Invalid endpoint format: {Endpoint}", parsed.Value.Endpoint);
+                        }
                     }
-                }
-                catch (Exception ex) { _logger.LogError(ex, "Import invite error"); }
-            });
-            return JsonSerializer.Serialize(new { ok = true, parsed.Value.Network, parsed.Value.Endpoint }, _jsonOptions);
+                    catch (Exception ex) { _logger.LogError(ex, "Failed to import invite from file: {FilePath}", sanitizedPath); }
+                });
+                return JsonSerializer.Serialize(new { ok = true, parsed.Value.Network, parsed.Value.Endpoint }, _jsonOptions);
+            }
+            catch (Exception ex)
+            {
+                return JsonSerializer.Serialize(new { error = "Invalid file path: " + ex.Message }, _jsonOptions);
+            }
         }
 
         if (!string.IsNullOrEmpty(code))
@@ -323,14 +351,20 @@ public sealed class ActionHandlers
                 {
                     if (network != null) _node.NetworkStore.Add(network);
                     var epParts = endpoint.Split(':');
-                    if (epParts.Length == 2 && int.TryParse(epParts[1], out var port))
+                    if (epParts.Length == 2 && 
+                        IPAddress.TryParse(epParts[0], out var ipAddress) && 
+                        int.TryParse(epParts[1], out var port))
                     {
-                        var ep = new IPEndPoint(IPAddress.Parse(epParts[0]), port);
+                        var ep = new IPEndPoint(ipAddress, port);
                         _logger.LogInformation("Connecting to invite endpoint: {Endpoint}", ep);
                         await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
                     }
+                    else
+                    {
+                        _logger.LogWarning("Invalid endpoint format: {Endpoint}", endpoint);
+                    }
                 }
-                catch (Exception ex) { _logger.LogError(ex, "Import code error"); }
+                catch (Exception ex) { _logger.LogError(ex, "Failed to import invite code: {Code}", code); }
             });
             return JsonSerializer.Serialize(new { ok = true, network, endpoint }, _jsonOptions);
         }

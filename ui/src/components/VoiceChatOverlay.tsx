@@ -47,11 +47,14 @@ export default function VoiceChatOverlay({ peers, onClose, isOpen }: VoiceChatOv
       const peerIds = Array.from(remoteStreams.keys());
       if (peerIds.length > 0) {
         const audio = new Audio();
-        audio.srcObject = remoteStreams.get(peerIds[0]);
-        audio.volume = volume;
-        audio.muted = !isSpeakerActive;
-        audio.play().catch(() => {});
-        audioRef.current = audio;
+        const stream = remoteStreams.get(peerIds[0]);
+        if (stream) {
+          audio.srcObject = stream;
+          audio.volume = volume;
+          audio.muted = !isSpeakerActive;
+          audio.play().catch(() => {});
+          audioRef.current = audio;
+        }
       }
     }
   }, [remoteStreams, volume, isSpeakerActive]);

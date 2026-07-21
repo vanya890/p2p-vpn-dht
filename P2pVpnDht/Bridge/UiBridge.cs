@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.WebSockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -26,6 +27,9 @@ public sealed class UiBridge : IDisposable
     private readonly DataProviders _dataProviders;
     private CancellationTokenSource? _cts;
 
+    private readonly string _authToken;
+    private readonly ConcurrentDictionary<string, bool> _authenticatedClients = new();
+
     public UiBridge(Node node, int port, ILogger logger)
     {
         _node = node;
@@ -35,6 +39,10 @@ public sealed class UiBridge : IDisposable
         _httpListener.Prefixes.Add($"http://127.0.0.1:{port}/");
         _jsonOptions = new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
         CacheStaticResponses();
+
+        var randomBytes = new byte[32];
+        RandomNumberGenerator.Fill(randomBytes);
+        _authToken = Convert.ToHexString(randomBytes).ToLower();
 
         _dataProviders = new DataProviders(node, _jsonOptions);
         _actionHandlers = new ActionHandlers(node, logger, _jsonOptions, _staticJsonCache, BroadcastEventAsync, _dataProviders);
@@ -79,7 +87,10 @@ public sealed class UiBridge : IDisposable
             {
                 try { await Task.Delay(Constants.StatsBroadcastIntervalMs, _cts.Token); BroadcastStats(); }
                 catch (OperationCanceledException) { break; }
-                catch { }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Error in stats broadcast loop");
+                }
             }
         }, ct);
 
@@ -114,6 +125,7 @@ public sealed class UiBridge : IDisposable
 
     private async Task HandleClientAsync(WebSocket ws, CancellationToken ct)
     {
+        _authenticatedClients[ws.Id.ToString()] = false;
         lock (_clientsLock)
             _clients.Add(ws);
 
@@ -129,7 +141,7 @@ public sealed class UiBridge : IDisposable
                 if (result.MessageType == WebSocketMessageType.Text)
                 {
                     var message = Encoding.UTF8.GetString(buffer, 0, result.Count);
-                    var response = ProcessMessage(message);
+                    var response = ProcessMessage(message, ws);
                     if (response != null)
                     {
                         var bytes = Encoding.UTF8.GetBytes(response);
@@ -138,12 +150,16 @@ public sealed class UiBridge : IDisposable
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "WebSocket client handler error");
+        }
         finally
         {
+            _authenticatedClients.TryRemove(ws.Id.ToString(), out _);
             lock (_clientsLock)
                 _clients.Remove(ws);
-            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch { }
+            try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch (Exception ex) { _logger.LogWarning(ex, "Failed to close WebSocket"); }
         }
     }
 
@@ -153,6 +169,17 @@ public sealed class UiBridge : IDisposable
 
         if (path.StartsWith("/api/"))
         {
+            if (!ValidateAuthentication(context.Request))
+            {
+                context.Response.StatusCode = 401;
+                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
+                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytes = Encoding.UTF8.GetBytes(json);
+                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                context.Response.Close();
+                return;
+            }
+
             object responseObj = path switch
             {
                 "/api/status" => _dataProviders.GetStatus(),
@@ -180,6 +207,17 @@ public sealed class UiBridge : IDisposable
 
         if (File.Exists(fullPath))
         {
+            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
+            {
+                context.Response.StatusCode = 401;
+                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
+                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytes = Encoding.UTF8.GetBytes(json);
+                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                context.Response.Close();
+                return;
+            }
+
             var contentType = StaticFileHelper.GetContentType(fullPath);
 
             var fileBytes = await File.ReadAllBytesAsync(fullPath, ct);
@@ -191,6 +229,17 @@ public sealed class UiBridge : IDisposable
         }
         else
         {
+            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
+            {
+                context.Response.StatusCode = 401;
+                context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
+                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytes = Encoding.UTF8.GetBytes(json);
+                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                context.Response.Close();
+                return;
+            }
+
             var indexPath = Path.Combine(distDir, "index.html");
             if (File.Exists(indexPath))
             {
@@ -210,13 +259,30 @@ public sealed class UiBridge : IDisposable
         }
     }
 
-    private string? ProcessMessage(string message)
+    private string? ProcessMessage(string message, WebSocket ws)
     {
         try
         {
             var doc = JsonDocument.Parse(message);
             var root = doc.RootElement;
             var action = root.GetProperty("action").GetString() ?? "";
+
+            if (action == "authenticate")
+            {
+                var token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
+                if (token == _authToken)
+                {
+                    _authenticatedClients[ws.Id.ToString()] = true;
+                    return JsonSerializer.Serialize(new { ok = true, message = "Authenticated" }, _jsonOptions);
+                }
+                return JsonSerializer.Serialize(new { error = "Invalid token" }, _jsonOptions);
+            }
+
+            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.Id.ToString(), false);
+            if (!isWebSocketAuthenticated && action != "authenticate")
+            {
+                return JsonSerializer.Serialize(new { error = "Unauthorized. Please authenticate first." }, _jsonOptions);
+            }
 
             return action switch
             {
@@ -329,7 +395,136 @@ public sealed class UiBridge : IDisposable
             await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
         }
         catch (OperationCanceledException) { }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send WebSocket message");
+        }
+    }
+
+    private async Task ProcessMessageAsync(string message)
+    {
+        try
+        {
+            using var timeoutToken = new CancellationTokenSource(Constants.BroadcastWaitTimeoutMs);
+            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to process WebSocket message");
+        }
+    }
+
+    public string AuthToken => _authToken;
+
+    private bool ValidateAuthentication(HttpListenerRequest request)
+    {
+        var token = request.Headers["X-Auth-Token"];
+        if (string.IsNullOrEmpty(token))
+            return false;
+
+        return token == _authToken;
+    }
+
+    private string? ProcessMessage(string message, WebSocket ws)
+    {
+        try
+        {
+            var doc = JsonDocument.Parse(message);
+            var root = doc.RootElement;
+            var action = root.GetProperty("action").GetString() ?? "";
+
+            if (action == "authenticate")
+            {
+                var token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
+                if (token == _authToken)
+                {
+                    _authenticatedClients[ws.Id.ToString()] = true;
+                    return JsonSerializer.Serialize(new { ok = true, message = "Authenticated" }, _jsonOptions);
+                }
+                return JsonSerializer.Serialize(new { error = "Invalid token" }, _jsonOptions);
+            }
+
+            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.Id.ToString(), false);
+            if (!isWebSocketAuthenticated && action != "authenticate")
+            {
+                return JsonSerializer.Serialize(new { error = "Unauthorized. Please authenticate first." }, _jsonOptions);
+            }
+
+            return action switch
+            {
+                "get_status" => JsonSerializer.Serialize(_dataProviders.GetStatus(), _jsonOptions),
+                "get_peers" => JsonSerializer.Serialize(_dataProviders.GetPeers(), _jsonOptions),
+                "get_config" => JsonSerializer.Serialize(_dataProviders.GetConfig(), _jsonOptions),
+                "get_dht" => JsonSerializer.Serialize(_dataProviders.GetDhtInfo(), _jsonOptions),
+                "get_stats" => JsonSerializer.Serialize(_dataProviders.GetStats(), _jsonOptions),
+                "get_networks" => JsonSerializer.Serialize(_dataProviders.GetKnownNetworks(), _jsonOptions),
+                "get_settings" => JsonSerializer.Serialize(_dataProviders.GetSettings(), _jsonOptions),
+                "get_dht_detail" => JsonSerializer.Serialize(_dataProviders.GetDhtDetail(), _jsonOptions),
+                "get_dm_conversations" => JsonSerializer.Serialize(_dataProviders.GetDmConversations(), _jsonOptions),
+                "get_invite_code" => _dataProviders.GetInviteCode(),
+                "get_network_health" => JsonSerializer.Serialize(_dataProviders.GetNetworkHealth(), _jsonOptions),
+                "get_unread" => JsonSerializer.Serialize(_dataProviders.GetUnread(), _jsonOptions),
+
+                "connect" => _actionHandlers.HandleConnect(root),
+                "ping" => _actionHandlers.HandlePing(root),
+                "chat" => _actionHandlers.HandleChat(root),
+                "share" => _actionHandlers.HandleShare(root),
+                "send_file" => _actionHandlers.HandleSendFile(root),
+                "disconnect" => _actionHandlers.HandleDisconnect(root),
+                "save_config" => _actionHandlers.HandleSaveConfig(root),
+                "join_network" => _actionHandlers.HandleJoinNetwork(root),
+                "create_network" => _actionHandlers.HandleCreateNetwork(root),
+                "remove_network" => _actionHandlers.HandleRemoveNetwork(root),
+                "get_channels" => _actionHandlers.HandleGetChannels(root),
+                "create_channel" => _actionHandlers.HandleCreateChannel(root),
+                "delete_channel" => _actionHandlers.HandleDeleteChannel(root),
+                "get_messages" => _actionHandlers.HandleGetMessages(root),
+                "send_message" => _actionHandlers.HandleSendMessage(root),
+                "generate_invite" => _actionHandlers.HandleGenerateInvite(root),
+                "import_invite" => _actionHandlers.HandleImportInvite(root),
+                "update_settings" => _actionHandlers.HandleUpdateSettings(root),
+                "send_dm" => _actionHandlers.HandleSendDm(root),
+                "get_dm" => _actionHandlers.HandleGetDm(root),
+                "invite_channel" => _actionHandlers.HandleInviteChannel(root),
+                "ping_peer" => _actionHandlers.HandlePingPeer(root),
+                "send_file_to_peer" => _actionHandlers.HandleSendFileToPeer(root),
+                "get_roles" => _actionHandlers.HandleGetRoles(root),
+                "promote_admin" => _actionHandlers.HandlePromoteAdmin(root),
+                "demote_admin" => _actionHandlers.HandleDemoteAdmin(root),
+                "kick_member" => _actionHandlers.HandleKickMember(root),
+                "edit_message" => _actionHandlers.HandleEditMessage(root),
+                "delete_message" => _actionHandlers.HandleDeleteMessage(root),
+                "typing_indicator" => _actionHandlers.HandleTypingIndicator(root),
+                "mark_read" => _actionHandlers.HandleMarkRead(root),
+                "search_messages" => _actionHandlers.HandleSearchMessages(root),
+                "add_reaction" => _actionHandlers.HandleAddReaction(root),
+                "remove_reaction" => _actionHandlers.HandleRemoveReaction(root),
+                "pin_message" => _actionHandlers.HandlePinMessage(root),
+                "unpin_message" => _actionHandlers.HandleUnpinMessage(root),
+                "get_pinned" => _actionHandlers.HandleGetPinned(root),
+                "get_transfers" => _actionHandlers.HandleGetTransfers(),
+                "backup_network" => _actionHandlers.HandleBackupNetwork(),
+                "restore_network" => _actionHandlers.HandleRestoreNetwork(root),
+                "block_user" => _actionHandlers.HandleBlockUser(root),
+                "unblock_user" => _actionHandlers.HandleUnblockUser(root),
+                "update_network" => _actionHandlers.HandleUpdateNetwork(root),
+                "get_contacts" => _actionHandlers.HandleGetContacts(root),
+                "add_friend" => _actionHandlers.HandleAddFriend(root),
+                "remove_friend" => _actionHandlers.HandleRemoveFriend(root),
+                "authenticate" => JsonSerializerSerialize(new { error = "Authentication action not allowed here" }, _jsonOptions),
+                _ => JsonSerializerSerialize(new { error = $"unknown action: {action}" }, _jsonOptions)
+            };
+        }
+        catch (Exception ex)
+        {
+            return JsonSerializerSerialize(new { error = ex.Message }, _jsonOptions);
+        }
+    }
+
+    private string JsonSerializerSerialize(object obj, JsonSerializerOptions options)
+    {
+        return JsonSerializer.Serialize(obj, options);
     }
 
     public void Dispose()
@@ -342,7 +537,7 @@ public sealed class UiBridge : IDisposable
         {
             foreach (var ws in _clients)
             {
-                try { ws.Dispose(); } catch { }
+                try { ws.Dispose(); } catch (Exception ex) { _logger.LogWarning(ex, "Failed to dispose WebSocket client"); }
             }
             _clients.Clear();
         }

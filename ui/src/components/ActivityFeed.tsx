@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, memo, useMemo } from 'react';
 import { Activity, UserPlus, UserMinus, Hash, Settings, MessageSquare, Clock } from 'lucide-react';
 
 interface ActivityEntry {
@@ -34,9 +34,14 @@ function timeAgo(date: Date): string {
   return `${Math.floor(hours / 24)}d ago`;
 }
 
-export default function ActivityFeed({ entries }: ActivityFeedProps) {
+function ActivityFeed({ entries }: ActivityFeedProps) {
   const bottomRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(true);
+
+  const recentEntries = useMemo(() => {
+    if (!entries) return [];
+    return entries.slice(-20).reverse();
+  }, [entries]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -58,7 +63,7 @@ export default function ActivityFeed({ entries }: ActivityFeedProps) {
           {entries.length === 0 ? (
             <div className="text-[11px] text-gray-600 py-2 text-center">No recent activity</div>
           ) : (
-            entries.slice(-20).reverse().map(entry => (
+            recentEntries.map(entry => (
               <div key={entry.id} className="flex items-start gap-2 py-1.5 border-b border-[#1f2023] last:border-0">
                 <div className="mt-0.5 flex-shrink-0">{getActivityIcon(entry.type)}</div>
                 <div className="min-w-0 flex-1">
@@ -74,5 +79,7 @@ export default function ActivityFeed({ entries }: ActivityFeedProps) {
     </div>
   );
 }
+
+export default memo(ActivityFeed);
 
 export type { ActivityEntry };

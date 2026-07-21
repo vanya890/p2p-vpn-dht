@@ -1,12 +1,13 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, memo } from 'react';
 
 interface Props {
   children: React.ReactNode;
   title?: string;
+  describedBy?: string;
   onClose: () => void;
 }
 
-export default function Modal({ children, title, onClose }: Props) {
+function Modal({ children, title, describedBy, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -33,6 +34,7 @@ export default function Modal({ children, title, onClose }: Props) {
         ref={ref}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={describedBy}
         aria-label={title}
         tabIndex={-1}
         className="relative z-10 w-full max-w-lg rounded-xl bg-[#313338] shadow-2xl outline-none"
@@ -43,5 +45,7 @@ export default function Modal({ children, title, onClose }: Props) {
     </div>
   );
 }
+
+export default memo(Modal);
 
 export type ModalProps = Props;

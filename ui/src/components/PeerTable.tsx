@@ -1,6 +1,6 @@
 import { Peer, PeerStatus } from '../types';
 import { Monitor, Server, MoreVertical, Trash2, Ban, Copy, CheckCircle, AlertCircle, Clock, WifiOff } from 'lucide-react';
-import { useState } from 'react';
+import { useState, memo, useCallback, useMemo } from 'react';
 
 interface Props {
   peers: Peer[];
@@ -21,11 +21,11 @@ function OsIcon({ os }: { os?: string }) {
   return <Monitor size={15} className="text-gray-400" />;
 }
 
-function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => void; onDelete: () => void }) {
+const PeerRow = memo(function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => void; onDelete: () => void }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const s = statusConfig[peer.status];
-  const copyIp = () => { navigator.clipboard.writeText(peer.virtualIp); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const copyIp = useCallback(() => { navigator.clipboard.writeText(peer.virtualIp); setCopied(true); setTimeout(() => setCopied(false), 1500); }, [peer.virtualIp]);
   return (
     <tr className="group border-b border-white/5 hover:bg-white/3 transition-colors">
       <td className="px-4 py-3">
@@ -79,9 +79,9 @@ function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => voi
       </td>
     </tr>
   );
-}
+});
 
-export default function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
+function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
   return (
     <div className="flex-1 overflow-auto">
       {peers.length === 0 ? (
@@ -121,3 +121,5 @@ export default function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Pr
     </div>
   );
 }
+
+export default memo(PeerTable);

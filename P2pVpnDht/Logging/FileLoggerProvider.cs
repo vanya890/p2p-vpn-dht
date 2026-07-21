@@ -49,7 +49,10 @@ public sealed class FileLoggerProvider : ILoggerProvider
                     File.Delete(file);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to cleanup old log files");
+        }
     }
 }
 

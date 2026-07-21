@@ -45,6 +45,10 @@ public sealed class Node : IAsyncDisposable
     private FallbackTunAdapter? _fallbackTun;
     private Task? _dhtRefreshTask;
     private Task? _pexBroadcastTask;
+    private Task? _connectionMaintenanceTask;
+    private Task? _networkDiscoveryTask;
+    private Task? _qosMonitorTask;
+    private readonly object _pendingHandshakeLock = new();
     private bool _disposed;
 
     private long _bytesSent;
@@ -214,9 +218,9 @@ public sealed class Node : IAsyncDisposable
 
         _dhtRefreshTask = Task.Run(() => DhtRefreshLoopAsync(), _cts.Token);
         _pexBroadcastTask = Task.Run(() => PexBroadcastLoopAsync(), _cts.Token);
-        _ = Task.Run(() => ConnectionMaintenanceLoopAsync(), _cts.Token);
-        _ = Task.Run(() => NetworkDiscoveryLoopAsync(), _cts.Token);
-        _ = Task.Run(() => QosMonitorLoopAsync(), _cts.Token);
+        _connectionMaintenanceTask = Task.Run(() => ConnectionMaintenanceLoopAsync(), _cts.Token);
+        _networkDiscoveryTask = Task.Run(() => NetworkDiscoveryLoopAsync(), _cts.Token);
+        _qosMonitorTask = Task.Run(() => QosMonitorLoopAsync(), _cts.Token);
 
         _logger.LogInformation("VPN Node started successfully");
     }
@@ -262,7 +266,7 @@ public sealed class Node : IAsyncDisposable
     public async Task StopAsync()
     {
         _logger.LogInformation("Stopping node...");
-        await _cts.CancelAsync();
+        _cts.Cancel();
 
         if (_tun != null)
             await _tun.StopAsync();
@@ -279,6 +283,13 @@ public sealed class Node : IAsyncDisposable
                 conn.Dispose();
             _connections.Clear();
         }
+
+        if (_connectionMaintenanceTask != null)
+            await _connectionMaintenanceTask;
+        if (_networkDiscoveryTask != null)
+            await _networkDiscoveryTask;
+        if (_qosMonitorTask != null)
+            await _qosMonitorTask;
     }
 
     public async Task JoinNetworkAsync(string networkName, CancellationToken ct = default)
@@ -367,7 +378,10 @@ public sealed class Node : IAsyncDisposable
             Interlocked.Add(ref _bytesSent, data.Length);
             Interlocked.Increment(ref _packetsSent);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send data to peer {Endpoint}", conn.Record.Endpoint);
+        }
     }
 
     private async Task StartTunAdapter()
@@ -417,7 +431,7 @@ public sealed class Node : IAsyncDisposable
 
         if (targetNodeIdKey == null) return;
 
-        CipherSession? session;
+        CipherSession? session = null;
         lock (_connLock)
         {
             _cipherSessions.TryGetValue(targetNodeIdKey, out session);
@@ -544,10 +558,22 @@ public sealed class Node : IAsyncDisposable
 
     private Task HandleHandshakeResponseAsync(IPEndPoint remote, byte[] payload)
     {
-        if (_pendingHandshake == null) return Task.CompletedTask;
+        NoiseHandshake? handshake = null;
+        string? peerKey = null;
 
-        _pendingHandshake.CompleteInitiator(payload);
-        var session = CipherSession.FromSharedSecret(_pendingHandshake.GetSharedSecret(), true);
+        lock (_pendingHandshakeLock)
+        {
+            if (_pendingHandshake != null)
+            {
+                handshake = _pendingHandshake;
+                peerKey = _pendingHandshakePeerKey;
+            }
+        }
+
+        if (handshake == null) return Task.CompletedTask;
+
+        handshake.CompleteInitiator(payload);
+        var session = CipherSession.FromSharedSecret(handshake.GetSharedSecret(), true);
         var remoteKey = remote.ToString();
 
         // The responder's public key is the first 64 bytes of its message.
@@ -556,7 +582,6 @@ public sealed class Node : IAsyncDisposable
         // The pending handshake is keyed by the responder's endpoint. Resolve the
         // peer's NodeId from the DHT so we can persist the public key and store
         // the session under the correct NodeId key.
-        var peerKey = _pendingHandshakePeerKey;
         if (peerKey != null)
         {
             var peerRecord = _dht.GetKnownPeers()
@@ -586,8 +611,13 @@ public sealed class Node : IAsyncDisposable
         }
 
         _logger.LogInformation("Handshake response processed from {Remote}", remote);
-        _pendingHandshake = null;
-        _pendingHandshakePeerKey = null;
+
+        lock (_pendingHandshakeLock)
+        {
+            _pendingHandshake = null;
+            _pendingHandshakePeerKey = null;
+        }
+
         return Task.CompletedTask;
     }
 
@@ -602,13 +632,29 @@ public sealed class Node : IAsyncDisposable
         // Key the pending handshake by the responder's endpoint so the response
         // can be matched even before we know its NodeId/public key.
         var key = remote.ToString();
-        _pendingHandshake = handshake;
-        _pendingHandshakePeerKey = key;
+
+        lock (_pendingHandshakeLock)
+        {
+            _pendingHandshake = handshake;
+            _pendingHandshakePeerKey = key;
+        }
 
         var msg = new byte[1 + message.Length];
         msg[0] = Constants.MsgHandshakeInit;
         message.CopyTo(msg, 1);
-        await _transport.SendAsync(remote, msg, ct);
+
+        try
+        {
+            await _transport.SendAsync(remote, msg, ct);
+        }
+        finally
+        {
+            lock (_pendingHandshakeLock)
+            {
+                _pendingHandshake = null;
+                _pendingHandshakePeerKey = null;
+            }
+        }
 
         _logger.LogInformation("Initiated handshake with {Remote}", remote);
     }
@@ -651,7 +697,10 @@ public sealed class Node : IAsyncDisposable
             _contactStore.GetOrCreateContact("", remoteKey);
             _chatService?.HandleTypingIndicator(remoteKey, text);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle typing indicator from {Remote}", remote);
+        }
     }
 
     private void HandleEdit(IPEndPoint remote, byte[] payload)
@@ -666,7 +715,10 @@ public sealed class Node : IAsyncDisposable
             var newText = root.GetProperty("text").GetString() ?? "";
             _channelStore.EditMessage(channelId, messageId, newText);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle message edit from {Remote}", remote);
+        }
     }
 
     private void HandleDelete(IPEndPoint remote, byte[] payload)
@@ -680,7 +732,10 @@ public sealed class Node : IAsyncDisposable
             var messageId = root.GetProperty("messageId").GetString() ?? "";
             _channelStore.DeleteMessage(channelId, messageId);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle message deletion from {Remote}", remote);
+        }
     }
 
     private void HandleNatPing(IPEndPoint remote, byte[] payload)
@@ -691,7 +746,14 @@ public sealed class Node : IAsyncDisposable
             var pong = new byte[1 + payload.Length];
             pong[0] = Constants.MsgNatPong;
             payload.CopyTo(pong, 1);
-            try { await _transport.SendAsync(remote, pong, _cts.Token); } catch { }
+            try
+            {
+                await _transport.SendAsync(remote, pong, _cts.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send NAT pong to {Remote}", remote);
+            }
         });
     }
 
@@ -718,7 +780,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "DHT refresh error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying DHT refresh"); break; }
             }
         }
     }
@@ -730,8 +792,6 @@ public sealed class Node : IAsyncDisposable
             try
             {
                 var knownPeers = _dht.GetKnownPeers().ToList();
-                // Include our own record (with public key) so peers can initiate
-                // handshakes back to us.
                 knownPeers.Add(new NodeRecord
                 {
                     NodeId = _nodeId,
@@ -745,7 +805,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "PEX broadcast error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying PEX broadcast"); break; }
             }
         }
     }
@@ -765,7 +825,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Network discovery error");
-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying network discovery"); break; }
             }
         }
     }
@@ -836,14 +896,17 @@ public sealed class Node : IAsyncDisposable
                         pingData.CopyTo(packet, 1);
                         await _transport.SendAsync(conn.Record.Endpoint, packet, _cts.Token);
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send QoS ping to peer {Endpoint}", conn.Record.Endpoint);
+                    }
                 }
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "QoS monitor error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying QoS monitor"); break; }
             }
         }
     }
@@ -933,7 +996,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Connection maintenance error");
-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying connection maintenance"); break; }
             }
         }
     }
@@ -974,13 +1037,13 @@ public sealed class Node : IAsyncDisposable
             await InitiateHandshakeAsync(peer.Endpoint, peer.PublicKey, _cts.Token);
             conn.HandshakeRetries = 0;
         }
-        catch
+        catch (Exception ex)
         {
             conn.HandshakeRetries++;
             var delay = Math.Min(1000 * (int)Math.Pow(2, conn.HandshakeRetries - 1), 30000);
-            _logger.LogDebug("Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
+            _logger.LogDebug(ex, "Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
                 conn.HandshakeRetries, conn.MaxHandshakeRetries, peerKey[..8], delay);
-            try { await Task.Delay(delay, _cts.Token); } catch { }
+            try { await Task.Delay(delay, _cts.Token); } catch (OperationCanceledException) { } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying handshake for {Peer}", peerKey[..8]); }
             if (conn.HandshakeRetries < conn.MaxHandshakeRetries)
                 _ = Task.Run(() => TryInitHandshake(peer), _cts.Token);
         }

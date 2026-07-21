@@ -31,7 +31,10 @@ public partial class SettingsWindow : Window
             if (settings.TryGetValue("PexIntervalSec", out var pexInterval)) PexIntervalBox.Text = pexInterval;
             if (settings.TryGetValue("DebugLogging", out var debug)) DebugLoggingBox.IsChecked = debug == "true";
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Failed to load settings");
+        }
     }
 
     private void OnSaveClick(object sender, RoutedEventArgs e)
