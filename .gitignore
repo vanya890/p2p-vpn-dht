@@ -33,7 +33,7 @@ TestResults/
 # Application runtime
 config.local.json
 *.pdb
-P2pVpnDht/publish/
+publish/
 
 # Electron
 ui/dist-app/
