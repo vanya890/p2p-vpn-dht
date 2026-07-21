@@ -13,7 +13,7 @@
     <PublishSingleFile>true</PublishSingleFile>
     <SelfContained>true</SelfContained>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
-    <ApplicationIcon>Resources\app.ico</ApplicationIcon>
+
     <AssemblyName>P2pVpnDht</AssemblyName>
     <RootNamespace>P2pVpnDht</RootNamespace>
   </PropertyGroup>
