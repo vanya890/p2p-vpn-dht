@@ -14,12 +14,7 @@ public partial class MainViewModel : ObservableObject
     {
         try
         {
-            Logger = logger as ILogger<MainViewModel>;
-            if (Logger == null)
-            {
-                var loggerFactory = LoggerFactory.Create(builder => { });
-                Logger = loggerFactory.CreateLogger<MainViewModel>();
-            }
+            Logger = logger as ILogger<MainViewModel> ?? LoggerFactory.Create(builder => { }).CreateLogger<MainViewModel>();
         }
         catch (Exception ex)
         {

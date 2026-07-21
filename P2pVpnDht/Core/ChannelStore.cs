@@ -557,7 +557,7 @@ public sealed class ChannelStore
                 _rwLock.ExitReadLock();
             }
         }
-        catch (Exception ex)
+        catch
         {
             return new List<ChannelMessage>();
         }

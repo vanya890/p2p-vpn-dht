@@ -116,7 +116,7 @@ public sealed class Node : IAsyncDisposable
         _contactStore.SetMyProfile(NodeIdHex, "User");
     }
 
-    public async Task StartAsync(CancellationToken ct = default)
+    public Task StartAsync(CancellationToken ct = default)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(Node));
 
@@ -223,6 +223,7 @@ public sealed class Node : IAsyncDisposable
         _qosMonitorTask = Task.Run(() => QosMonitorLoopAsync(), _cts.Token);
 
         _logger.LogInformation("VPN Node started successfully");
+        return Task.CompletedTask;
     }
 
     private void OnChatMessageReceived(Features.ChatMessage msg)

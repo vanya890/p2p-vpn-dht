@@ -422,7 +422,7 @@ public class IntegrationTests
     }
 
     [Fact]
-    public async Task Config_PersistsAndLoadsCorrectly()
+    public void Config_PersistsAndLoadsCorrectly()
     {
         var tempFile = Path.GetTempFileName();
         try

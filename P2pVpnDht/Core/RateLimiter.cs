@@ -28,7 +28,7 @@ public sealed class RateLimiter : IDisposable
         _maxRequests = maxRequestsPerWindow;
         _windowMs = windowMs;
         _cleanupIntervalMs = cleanupIntervalMs;
-        _logger = null;
+        _logger = null!;
         _ = Task.Run(CleanupLoopAsync);
     }
 
@@ -45,9 +45,9 @@ public sealed class RateLimiter : IDisposable
                     _buckets.TryRemove(key, out _);
                 await Task.Delay(_cleanupIntervalMs);
             }
-            catch (Exception ex)
+            catch
             {
-                _logger.LogWarning(ex, "Error in rate limiter cleanup loop");
+                _logger?.LogWarning(default(Exception), "Error in rate limiter cleanup loop");
             }
         }
     }
