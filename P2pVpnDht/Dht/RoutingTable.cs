@@ -90,14 +90,34 @@ public sealed class RoutingTable
             Distance.Xor(targetNodeId, _findNearestBuffer[i].NodeId, distanceBuffer1.Slice(0, 32));
         }
         
-        Array.Sort(_findNearestBuffer, 0, actualCount, Comparer<NodeRecord>.Create((a, b) =>
+        NodeRecord[] recordsArray = new NodeRecord[actualCount];
+        Array.Copy(_findNearestBuffer, recordsArray, actualCount);
+        
+        for (int i = 0; i < actualCount; i++)
         {
-            Distance.Xor(targetNodeId, a.NodeId, distanceBuffer2);
-            var distA = distanceBuffer2;
-            Distance.Xor(targetNodeId, b.NodeId, distanceBuffer3);
-            var distB = distanceBuffer3;
-            return Distance.Compare(distA, distB);
+            Distance.Xor(targetNodeId, recordsArray[i].NodeId, distanceBuffer1.Slice(0, 32));
+            recordsArray[i] = recordsArray[i] with { NodeId = distanceBuffer1.Slice(0, 32).ToArray() };
+        }
+        
+        for (int i = 0; i < actualCount; i++)
+        {
+            recordsArray[i] = recordsArray[i] with { NodeId = Distance.Xor(targetNodeId, recordsArray[i].NodeId) };
+        }
+        
+        Array.Sort(recordsArray, 0, actualCount, Comparer<NodeRecord>.Create((a, b) =>
+        {
+            for (int i = 0; i < a.NodeId.Length; i++)
+            {
+                if (a.NodeId[i] != b.NodeId[i])
+                    return a.NodeId[i].CompareTo(b.NodeId[i]);
+            }
+            return 0;
         }));
+        
+        for (int i = 0; i < actualCount; i++)
+        {
+            _findNearestBuffer[i] = recordsArray[i] with { NodeId = recordsArray[i].NodeId };
+        }
 
         return new ArraySegment<NodeRecord>(_findNearestBuffer, 0, Math.Min(count.Value, actualCount));
     }

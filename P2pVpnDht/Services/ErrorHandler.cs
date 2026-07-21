@@ -37,17 +37,17 @@ public class ErrorContext
     public string? AdditionalData { get; set; }
 }
 
-public class HandledError
-{
-    public Exception Exception { get; set; } = null!;
-    public ErrorSeverity Severity { get; set; }
-    public string UserMessage { get; set; } = "";
-    public string Component { get; set; } = "";
-    public string Operation { get; set; } = "";
-    public DateTime Timestamp { get; set; } = DateTime.UtcNow;
-    public string CorrelationId { get; set; } = "";
-    public bool IsUserNotified { get; set; }
-}
+    public class HandledError
+    {
+        public Exception Exception { get; set; } = null!;
+        public ErrorSeverity Severity { get; set; }
+        public string UserMessage { get; set; } = "";
+        public string Component { get; set; } = "";
+        public string Operation { get; set; } = "";
+        public DateTime Timestamp { get; set; } = DateTime.UtcNow;
+        public string CorrelationId { get; set; } = "";
+        public bool IsUserNotified { get; set; }
+    }
 
 public interface IErrorHandler
 {
@@ -86,8 +86,7 @@ public class ErrorHandler : IErrorHandler, IDisposable
             Component = component,
             Operation = operation,
             Timestamp = DateTime.UtcNow,
-            CorrelationId = correlationId,
-            AdditionalData = additionalData
+            CorrelationId = correlationId
         };
 
         _errors.Enqueue(handledError);

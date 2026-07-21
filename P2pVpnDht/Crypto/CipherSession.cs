@@ -58,6 +58,7 @@ public sealed class CipherSession
                 Span<byte> tag = stackalloc byte[16];
                 Span<byte> cipherSpan;
                 
+                byte[]? temporaryArray = null;
                 if (usePool)
                 {
                     ciphertextBuf = ArrayPool<byte>.Shared.Rent(plaintext.Length);
@@ -65,7 +66,8 @@ public sealed class CipherSession
                 }
                 else
                 {
-                    cipherSpan = plaintext.Length <= 256 ? stackalloc byte[256] : new Span<byte>(new byte[plaintext.Length]);
+                    temporaryArray = plaintext.Length <= 256 ? new byte[256] : new byte[plaintext.Length];
+                    cipherSpan = temporaryArray;
                 }
                 
                 using var aes = new AesGcm(_sendKey, 16);
@@ -74,6 +76,9 @@ public sealed class CipherSession
                 nonce.CopyTo(result.AsSpan(8));
                 tag.CopyTo(result.AsSpan(20));
                 cipherSpan.CopyTo(result.AsSpan(36));
+                
+                if (!usePool && temporaryArray != null)
+                    Array.Clear(temporaryArray, 0, temporaryArray.Length);
             }
             finally
             {
@@ -140,6 +145,7 @@ public sealed class CipherSession
             {
                 Span<byte> plainSpan;
                 
+                byte[]? temporaryArray = null;
                 if (usePool)
                 {
                     plaintextBuf = ArrayPool<byte>.Shared.Rent(ciphertext.Length);
@@ -147,13 +153,16 @@ public sealed class CipherSession
                 }
                 else
                 {
-                    plainSpan = ciphertext.Length <= 256 ? stackalloc byte[256] : new Span<byte>(new byte[ciphertext.Length]);
+                    temporaryArray = ciphertext.Length <= 256 ? new byte[256] : new byte[ciphertext.Length];
+                    plainSpan = temporaryArray;
                 }
                 
                 using var aes = new AesGcm(_recvKey, 16);
                 aes.Decrypt(nonce, ciphertext, tag, plainSpan);
                 var plaintext = new byte[ciphertext.Length];
                 plainSpan.CopyTo(plaintext);
+                if (!usePool && temporaryArray != null)
+                    Array.Clear(temporaryArray, 0, temporaryArray.Length);
                 return plaintext;
             }
             finally

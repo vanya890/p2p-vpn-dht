@@ -210,7 +210,7 @@ public sealed class WintunAdapter : IDisposable
                     {
                         var packet = new byte[len];
                         Array.Copy(buffer, packet, len);
-                        OnPacketReceived?.Invoke(packet);
+                        PacketReceived?.Invoke(packet);
                     }
                     else
                     {
@@ -292,7 +292,7 @@ public sealed class WintunAdapter : IDisposable
                     len = ReadPacket(buffer);
                 if (len > 0)
                 {
-                    OnPacketReceived(buffer.AsMemory(0, len));
+                    PacketReceived?.Invoke(buffer.AsMemory(0, len));
                 }
             }
             catch (OperationCanceledException)

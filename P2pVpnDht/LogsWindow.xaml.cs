@@ -1,13 +1,19 @@
 using System.Windows;
+using System.IO;
+using Microsoft.Extensions.Logging;
+using P2pVpnDht.Logging;
 
 namespace P2pVpnDht;
 
 public partial class LogsWindow : Window
 {
     private readonly List<string> _logEntries = new();
+    private readonly ILogger _logger;
 
     public LogsWindow()
     {
+        var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
+        _logger = loggerFactory.CreateLogger<LogsWindow>();
         InitializeComponent();
         LoadLogFile();
     }

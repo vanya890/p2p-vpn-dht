@@ -4,6 +4,7 @@ using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.IO;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 
@@ -179,9 +180,9 @@ public sealed class UiBridge : IDisposable
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
-                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-                var bytes = Encoding.UTF8.GetBytes(json);
-                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                var jsonUnauthorized = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytesUnauthorized = Encoding.UTF8.GetBytes(jsonUnauthorized);
+                await context.Response.OutputStream.WriteAsync(bytesUnauthorized, ct);
                 context.Response.Close();
                 return;
             }
@@ -197,11 +198,11 @@ public sealed class UiBridge : IDisposable
                 _ => new { error = "not found" }
             };
 
-            var json = JsonSerializer.Serialize(responseObj, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-            var bytes = Encoding.UTF8.GetBytes(json);
+            var jsonResponse = JsonSerializer.Serialize(responseObj, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var bytesResponse = Encoding.UTF8.GetBytes(jsonResponse);
             context.Response.ContentType = "application/json";
             context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
-            await context.Response.OutputStream.WriteAsync(bytes, ct);
+            await context.Response.OutputStream.WriteAsync(bytesResponse, ct);
             context.Response.Close();
             return;
         }
@@ -217,9 +218,9 @@ public sealed class UiBridge : IDisposable
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
-                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-                var bytes = Encoding.UTF8.GetBytes(json);
-                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                var jsonUnauthorized = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytesUnauthorized = Encoding.UTF8.GetBytes(jsonUnauthorized);
+                await context.Response.OutputStream.WriteAsync(bytesUnauthorized, ct);
                 context.Response.Close();
                 return;
             }
@@ -239,9 +240,9 @@ public sealed class UiBridge : IDisposable
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
-                var json = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
-                var bytes = Encoding.UTF8.GetBytes(json);
-                await context.Response.OutputStream.WriteAsync(bytes, ct);
+                var jsonUnauthorized = JsonSerializer.Serialize(new { error = "Unauthorized" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                var bytesUnauthorized = Encoding.UTF8.GetBytes(jsonUnauthorized);
+                await context.Response.OutputStream.WriteAsync(bytesUnauthorized, ct);
                 context.Response.Close();
                 return;
             }

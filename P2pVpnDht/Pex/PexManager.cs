@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.IO;
+using System.Buffers;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Dht;
 using P2pVpnDht.Transport;

@@ -20,6 +20,8 @@ public sealed class UdpTransport : IDisposable
 
     private const int OptimalBufferSize = 125_000;
 
+    public IPEndPoint? LocalEndpoint => (IPEndPoint?)_udp.Client.LocalEndPoint;
+
     public UdpTransport(int port, ILogger logger)
     {
         _udp = new UdpClient(port);

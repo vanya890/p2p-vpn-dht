@@ -393,12 +393,13 @@ public sealed class Node : IAsyncDisposable
                 _config.Mtu,
                 _logger);
 
-            _tun.OnPacketReceived = async packet =>
+            _tun.PacketReceived += async packet =>
             {
                 if (packet.Length < Constants.MinIpHeaderSize) return;
-                var destIp = ExtractDestIp(packet);
+                var packetArray = packet.ToArray();
+                var destIp = ExtractDestIp(packetArray);
                 if (destIp != null && _ipPool.IsInSubnet(destIp))
-                    await RoutePacketAsync(packet, destIp);
+                    await RoutePacketAsync(packetArray, destIp);
             };
 
             await _tun.StartAsync(_cts.Token);

@@ -1,14 +1,20 @@
 using System.Text.Json;
 using System.Windows;
+using System.IO;
+using Microsoft.Extensions.Logging;
+using P2pVpnDht.Logging;
 
 namespace P2pVpnDht;
 
 public partial class SettingsWindow : Window
 {
     private const string SettingsFile = "settings.json";
+    private readonly ILogger _logger;
 
     public SettingsWindow()
     {
+        var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
+        _logger = loggerFactory.CreateLogger<SettingsWindow>();
         InitializeComponent();
         LoadSettings();
     }

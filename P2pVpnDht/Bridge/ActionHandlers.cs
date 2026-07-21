@@ -214,9 +214,9 @@ public sealed class ActionHandlers
         var network = root.TryGetProperty("network", out var nEl) ? nEl.GetString() ?? _node.Config.NetworkName : _node.Config.NetworkName;
         var channelId = root.TryGetProperty("channelId", out var cEl) ? cEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(channelId)) return _staticJsonCache["name_required"];
-        var ok = _node.ChannelStore.DeleteChannel(network, channelId);
-        if (ok) _ = _broadcastEventAsync("channel_deleted", new { channelId, network });
-        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+        _node.ChannelStore.DeleteChannel(network, channelId);
+        _ = _broadcastEventAsync("channel_deleted", new { channelId, network });
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
     public string HandleGetMessages(JsonElement root)
@@ -589,8 +589,8 @@ public sealed class ActionHandlers
         var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId))
             return JsonSerializer.Serialize(new { error = "channelId and messageId required" }, _jsonOptions);
-        var ok = _node.ChannelStore.PinMessage(channelId, messageId);
-        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+        _node.ChannelStore.PinMessage(channelId, messageId);
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
     public string HandleUnpinMessage(JsonElement root)
@@ -599,8 +599,8 @@ public sealed class ActionHandlers
         var messageId = root.TryGetProperty("messageId", out var mEl) ? mEl.GetString() ?? "" : "";
         if (string.IsNullOrEmpty(channelId) || string.IsNullOrEmpty(messageId))
             return JsonSerializer.Serialize(new { error = "channelId and messageId required" }, _jsonOptions);
-        var ok = _node.ChannelStore.UnpinMessage(channelId, messageId);
-        return JsonSerializer.Serialize(new { ok }, _jsonOptions);
+        _node.ChannelStore.UnpinMessage(channelId, messageId);
+        return JsonSerializer.Serialize(new { ok = true }, _jsonOptions);
     }
 
     public string HandleGetPinned(JsonElement root)

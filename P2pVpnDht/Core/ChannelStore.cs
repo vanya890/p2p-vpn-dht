@@ -521,20 +521,22 @@ public sealed class ChannelStore
     {
         try
         {
-            lock (_lock)
+            _rwLock.EnterReadLock();
+            try
             {
                 var results = new List<ChannelMessage>();
-                if (!_networkChannels.ContainsKey(networkName)) return results;
-                var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
+                if (!_networkChannels.TryGetValue(networkName, out var channels)) return results;
+                var channelIds = channels.Select(c => c.Id).ToHashSet();
             
                 foreach (var kvp in _channelMessages)
                 {
                     if (!channelIds.Contains(kvp.Key)) continue;
                     if (!_channelMessages.TryGetValue(kvp.Key, out var msgs)) continue;
                     
-                    for (int i = 0; i < msgs.Count; i++)
+                    var msgsList = msgs.ToList();
+                    for (int i = 0; i < msgsList.Count; i++)
                     {
-                        var m = msgs[i];
+                        var m = msgsList[i];
                         if (!m.IsDeleted && (m.Text.Contains(query, StringComparison.OrdinalIgnoreCase) ||
                             m.SenderName.Contains(query, StringComparison.OrdinalIgnoreCase)))
                         {
@@ -549,6 +551,10 @@ public sealed class ChannelStore
                 if (results.Count > limit)
                     results.RemoveRange(limit, results.Count - limit);
                 return results;
+            }
+            finally
+            {
+                _rwLock.ExitReadLock();
             }
         }
         catch (Exception ex)

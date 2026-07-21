@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
 using System.Threading;
+using System.IO;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;

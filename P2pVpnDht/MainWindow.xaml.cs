@@ -1,7 +1,13 @@
 using System.Collections.ObjectModel;
+using System.Net;
+using System.Text;
 using System.Windows;
 using Microsoft.Extensions.Logging;
 using System.IO;
+using P2pVpnDht.Core;
+using P2pVpnDht.ViewModels;
+using P2pVpnDht.Logging;
+using P2pVpnDht.Dht;
 
 namespace P2pVpnDht;
 
@@ -9,9 +15,12 @@ public partial class MainWindow : Window
 {
     private Node? _node;
     private readonly MainViewModel _viewModel;
+    private readonly ILogger _logger;
 
     public MainWindow()
     {
+        var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
+        _logger = loggerFactory.CreateLogger<MainWindow>();
         InitializeComponent();
         _viewModel = new MainViewModel();
         DataContext = _viewModel;
@@ -35,6 +44,7 @@ public partial class MainWindow : Window
             builder.AddConsole();
             builder.SetMinimumLevel(LogLevel.Information);
         });
+        var methodLogger = loggerFactory.CreateLogger<MainWindow>();
 
         try
         {
@@ -51,7 +61,7 @@ public partial class MainWindow : Window
                     : new[] { BootstrapBox.Text.Trim() }
             };
 
-            _node = new Node(config, _viewModel.Logger);
+            _node = new Node(config, loggerFactory.CreateLogger<Node>());
             await _node.StartAsync();
 
             UpdateStatus(true);
@@ -85,6 +95,12 @@ public partial class MainWindow : Window
             MessageBox.Show("Для присоединения укажите bootstrap пир (ip:port)", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+
+        var loggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.AddConsole();
+            builder.SetMinimumLevel(LogLevel.Information);
+        });
 
         try
         {
@@ -171,7 +187,8 @@ public partial class MainWindow : Window
                     if (_node != null)
                     {
                         var peers = _node.GetKnownPeers();
-                        _viewModel.UpdatePeers(peers);
+                        var peerRecords = peers.Select(p => new NodeRecord { NodeId = Encoding.UTF8.GetBytes(p), Endpoint = new IPEndPoint(IPAddress.Parse(p.Split(':')[0]), int.Parse(p.Split(':')[1])), PublicKey = Array.Empty<byte>() }).ToList();
+                        _viewModel.UpdatePeers(peerRecords);
                         PeerCountText.Text = $"Пиров: {peers.Count}";
                     }
                 });

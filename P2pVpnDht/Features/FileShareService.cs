@@ -4,6 +4,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;
+using P2pVpnDht.Logging;
 using System.IO;
 
 namespace P2pVpnDht.Features;
