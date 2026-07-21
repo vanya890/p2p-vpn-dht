@@ -1,6 +1,6 @@
 import { memo } from 'react';
 import { Hash, Users, Link, AtSign } from 'lucide-react';
-import type { ChannelMessage } from '../../types';
+import type { ChannelMessage } from '../../../types';
 
 interface ChatHeaderProps {
   channelName: string;

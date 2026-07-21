@@ -1,16 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { Peer, LogEntry, DHTNode, Channel, ChannelMessage, DMConversation, Friend, DHTDetail, AppSettings } from '../types';
+import type { Peer, LogEntry, DHTNode, Channel, ChannelMessage, DMConversation, Friend, DHTDetail, AppSettings } from '../../../types';
 
-interface BackendStatus {
-  nodeId: string;
-  virtualIp: string;
-  network: string;
-  peerCount: number;
-  dhtCount: number;
-  udpPort: number;
-}
-
-interface BackendPeer {
+export interface BackendPeer {
   nodeId: string;
   virtualIp: string;
   endpoint: string;
@@ -21,11 +12,20 @@ interface BackendPeer {
   packetLoss: number;
 }
 
-interface BackendDhtNode {
+export interface BackendDhtNode {
   nodeId: string;
   endpoint: string;
   isAlive: boolean;
   lastSeen: string;
+}
+
+interface BackendStatus {
+  nodeId: string;
+  virtualIp: string;
+  network: string;
+  peerCount: number;
+  dhtCount: number;
+  udpPort: number;
 }
 
 interface BackendStats {
@@ -57,9 +57,11 @@ export interface BackendState {
   settings: AppSettings | null;
   inviteCode: string | null;
   transfers: Array<{ id: string; fileName: string; fileSize: number; bytesTransferred: number; progress: number; status: string; targetIp: string }>;
+  ws: WebSocket | null;
 }
 
 export function useBackendState() {
+  const wsRef = useRef<WebSocket | null>(null);
   const [state, setState] = useState<BackendState>({
     connected: false,
     reconnectAttempt: 0,
@@ -79,6 +81,7 @@ export function useBackendState() {
     settings: null,
     inviteCode: null,
     transfers: [],
+    ws: null,
   });
 
   const logIdRef = useRef(100);
@@ -100,20 +103,20 @@ export function useBackendState() {
   }, []);
 
   const sendAction = useCallback((action: string, data?: Record<string, unknown>) => {
-    if (state.ws?.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify({ action, ...data }));
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify({ action, ...data }));
     } else {
       pendingMessagesRef.current.push({ action, data });
     }
-  }, [state.ws]);
+  }, []);
 
   const flushPending = useCallback(() => {
-    if (state.ws?.readyState !== WebSocket.OPEN) return;
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
     while (pendingMessagesRef.current.length > 0) {
       const msg = pendingMessagesRef.current.shift()!;
-      state.ws.send(JSON.stringify({ action: msg.action, ...msg.data }));
+      wsRef.current.send(JSON.stringify({ action: msg.action, ...msg.data }));
     }
-  }, [state.ws]);
+  }, []);
 
   const refreshPeers = useCallback(() => {
     sendAction('get_peers');

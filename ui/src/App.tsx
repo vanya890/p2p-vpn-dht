@@ -40,19 +40,21 @@ export default function App() {
   }, []);
 
   const currentNetwork = selectedNetwork?.name || 'My Network';
-  const peers = stats ? [{ id: stats.nodeId, name: stats.nodeId?.slice(0, 8) || '', virtualIp: stats.virtualIp, status: 'connected' as const }] : [];
+  const peers: Array<{ id: string; name: string; virtualIp: string; status: 'connected' }> = [];
+  const statsNodeId = stats?.nodeId;
+  const statsVirtualIp = stats?.virtualIp;
   const currentMessages = selectedDM
     ? dmMessages[selectedDM] || []
     : [];
 
-  const username = settings?.username || stats?.nodeId?.slice(0, 8) || 'User';
+  const username = settings?.username || 'User';
 
   return (
     <div className={`h-screen flex overflow-hidden bg-[#313338] flex-col md:flex-row ${ANIMATION_KEYFRAMES.fadeInSlow}`}>
       <div className="md:w-[72px] flex-shrink-0 border-r border-[#1f2023] animate-in slide-in-from-left-4 duration-500">
         <ServerSidebar
           networks={networks.map(n => n.name)}
-          selected={selectedNetwork?.name}
+          selected={selectedNetwork?.name || ''}
           onSelect={(name) => {
             const net = networks.find(n => n.name === name);
             if (net) setSelectedChannel(DEFAULT_CHANNEL);
@@ -110,7 +112,7 @@ export default function App() {
                   [selectedDM]: [...(prev[selectedDM] || []), {
                     id: String(Date.now()),
                     channel: `dm-${selectedDM}`,
-                    sender: stats?.nodeId || 'local',
+                    sender: 'local',
                     senderName: username,
                     text,
                     timestamp: new Date(),
@@ -138,8 +140,8 @@ export default function App() {
           <MembersPanel
             peers={peers}
             myName={username}
-            myNodeId={stats?.nodeId || ''}
-            myVirtualIp={stats?.virtualIp || ''}
+            myNodeId={statsNodeId || 'local'}
+            myVirtualIp={statsVirtualIp || '26.0.0.1'}
             dhtDetail={null}
             friends={[]}
             onPing={() => {}}
@@ -174,13 +176,13 @@ export default function App() {
       {showSettings && (
         <SettingsModal
           settings={settings}
-          networkInfo={stats ? {
-            nodeId: stats.nodeId,
-            virtualIp: stats.virtualIp,
+          networkInfo={{
+            nodeId: 'local',
+            virtualIp: '26.0.0.1',
             network: selectedNetwork?.name || '',
-            peerCount: stats.uptime > 0 ? peers.length : 0,
+            peerCount: peers.length,
             dhtCount: 0,
-          } : null}
+          }}
           onSave={() => {}}
           onClose={() => setShowSettings(false)}
         />

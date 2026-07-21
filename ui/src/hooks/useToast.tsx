@@ -3,33 +3,37 @@ import { useState, useEffect, useCallback, useRef, memo, useMemo } from 'react';
 interface Toast {
   id: string;
   message: string;
-  type: 'success' | 'error' | 'info';
+  type?: 'success' | 'error' | 'info' | 'warning' | 'debug';
 }
 
 export function useToast() {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const timeoutsRef = useRef<Set<string>>(new Set());
+  const timeoutsRef = useRef<Map<string, number>>(new Map());
 
   const addToast = useCallback((message: string, type: Toast['type'] = 'info') => {
-    const id = Date.now().toString();
+    const id = String(Date.now());
     setToasts((prev) => [...prev, { id, message, type }]);
     
-    const timeoutId = setTimeout(() => {
+    const timeoutId = window.setTimeout(() => {
       removeToast(id);
       timeoutsRef.current.delete(id);
     }, 3000);
     
-    timeoutsRef.current.add(id);
+    timeoutsRef.current.set(id, timeoutId);
   }, []);
 
   const removeToast = useCallback((id: string) => {
+    const timeoutId = timeoutsRef.current.get(id);
+    if (timeoutId) {
+      window.clearTimeout(timeoutId);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
     timeoutsRef.current.delete(id);
   }, []);
 
   useEffect(() => {
     return () => {
-      timeoutsRef.current.forEach(timeoutId => clearTimeout(timeoutId));
+      timeoutsRef.current.forEach(timeoutId => window.clearTimeout(timeoutId));
       timeoutsRef.current.clear();
     };
   }, []);

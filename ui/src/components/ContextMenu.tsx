@@ -1,4 +1,4 @@
-import { useEffect, useRef, memo } from 'react';
+import { useEffect, useRef, memo, useMemo } from 'react';
 import { Copy, Network, Clock, Send, FolderOpen, UserPlus, UserMinus } from 'lucide-react';
 
 export interface ContextMenuItem {

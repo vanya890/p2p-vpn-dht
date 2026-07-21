@@ -1,11 +1,7 @@
 import { Peer, PeerStatus } from '../types';
 import { Monitor, Server, MoreVertical, Trash2, Ban, Copy, CheckCircle, AlertCircle, Clock, WifiOff } from 'lucide-react';
-<<<<<<< Updated upstream
 import { useState, memo, useCallback, useMemo } from 'react';
-=======
-import { useState } from 'react';
 import { ANIMATION_DURATION } from '../design-system/tokens';
->>>>>>> Stashed changes
 
 interface Props {
   peers: Peer[];

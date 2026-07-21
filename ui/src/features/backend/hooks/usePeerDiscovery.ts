@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from 'react';
-import { BackendPeer, BackendDhtNode, Peer, DHTNode } from '../../types';
+import { Peer, DHTNode } from '../../../types';
+import type { BackendPeer, BackendDhtNode } from './useBackendState';
 
 interface BackendStatus {
   nodeId: string;

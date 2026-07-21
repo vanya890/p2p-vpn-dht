@@ -27,6 +27,7 @@ export function useVoiceChat() {
   const [volume, setVolume] = useState(1);
   const [audioContext, setAudioContext] = useState<AudioContext | null>(null);
   const [gainNode, setGainNode] = useState<GainNode | null>(null);
+  const [callVolume, setCallVolume] = useState(1);
   
   const wsRef = useRef<WebSocket | null>(null);
   const peerConnections = useRef<Map<string, RTCPeerConnection>>(new Map());
@@ -213,6 +214,27 @@ export function useVoiceChat() {
     }
   }, [isMicActive, requestMicAccess, offerToPeer]);
 
+  const cleanupAudioElements = useCallback(() => {
+    if (audioElementRef.current) {
+      audioElementRef.current.pause();
+      audioElementRef.current.src = '';
+      audioElementRef.current = null;
+    }
+    remoteStreams.forEach(stream => {
+      stream.getTracks().forEach(track => track.stop());
+    });
+  }, [remoteStreams]);
+
+  const toggleMic = useCallback(() => {
+    if (mediaStreamRef.current) {
+      const audioTrack = mediaStreamRef.current.getAudioTracks()[0];
+      if (audioTrack) {
+        audioTrack.enabled = !audioTrack.enabled;
+        setIsMicActive(audioTrack.enabled);
+      }
+    }
+  }, []);
+
   const endCall = useCallback(() => {
     peerConnections.current.forEach(pc => {
       pc.getSenders().forEach(sender => sender.track?.stop());
@@ -232,70 +254,6 @@ export function useVoiceChat() {
     
     cleanupAudioElements();
   }, [cleanupAudioElements]);
-
-  const toggleMic = useCallback(() => {
-    if (mediaStreamRef.current) {
-      const audioTrack = mediaStreamRef.current.getAudioTracks()[0];
-      if (audioTrack) {
-        audioTrack.enabled = !audioTrack.enabled;
-        setIsMicActive(audioTrack.enabled);
-      }
-    }
-  }, []);
-
-  const toggleSpeaker = useCallback(() => {
-    setIsSpeakerActive(prev => !prev);
-  }, []);
-
-  const setCallVolume = useCallback((newVolume: number) => {
-    setVolume(newVolume);
-    if (gainNode) {
-      gainNode.gain.value = newVolume;
-    }
-  }, [gainNode]);
-
-  const connectWebSocket = useCallback(() => {
-    if (wsRef.current) {
-      wsRef.current.onclose = null;
-      wsRef.current.close();
-    }
-    
-    const ws = new WebSocket(WS_URL);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      console.log('Voice chat WebSocket connected');
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-        
-        if (data.action === 'voice_offer') {
-          const { peerId, offer } = data.data;
-          handlePeerOffer(peerId, offer);
-        } else if (data.action === 'voice_answer') {
-          const { peerId, answer } = data.data;
-          handleAnswer(peerId, answer);
-        } else if (data.action === 'voice_ice_candidate') {
-          const { peerId, candidate } = data.data;
-          handleIceCandidate(peerId, candidate);
-        } else if (data.action === 'voice_end') {
-          endCall();
-        }
-      } catch (err) {
-        console.error('WebSocket message handling error:', err);
-      }
-    };
-
-    ws.onclose = () => {
-      console.log('Voice chat WebSocket disconnected');
-    };
-
-    ws.onerror = (err) => {
-      console.error('Voice chat WebSocket error:', err);
-    };
-  }, [handleAnswer, handleIceCandidate, endCall]);
 
   const handlePeerOffer = useCallback(async (peerId: string, offer: RTCSessionDescriptionInit) => {
     const pc = await createPeerConnection(peerId);
@@ -319,19 +277,9 @@ export function useVoiceChat() {
     setIsCallActive(true);
   }, [createPeerConnection]);
 
-  const cleanupAudioElements = useCallback(() => {
-    if (audioElementRef.current) {
-      audioElementRef.current.pause();
-      audioElementRef.current.src = '';
-      audioElementRef.current = null;
-    }
-    remoteStreams.forEach(stream => {
-      stream.getTracks().forEach(track => track.stop());
-    });
-  }, [remoteStreams]);
+
 
   useEffect(() => {
-    connectWebSocket();
     return () => {
       if (wsRef.current) {
         wsRef.current.onclose = null;
@@ -340,7 +288,7 @@ export function useVoiceChat() {
       endCall();
       cleanupAudioElements();
     };
-  }, [connectWebSocket, endCall, cleanupAudioElements]);
+  }, [endCall, cleanupAudioElements]);
 
   useEffect(() => {
     if (remoteStreams.size > 0 && audioContext && gainNode) {
@@ -363,6 +311,10 @@ export function useVoiceChat() {
       cleanupAudioElements();
     };
   }, [remoteStreams, audioContext, gainNode, volume, isSpeakerActive, cleanupAudioElements]);
+
+  const toggleSpeaker = useCallback(() => {
+    setIsSpeakerActive(prev => !prev);
+  }, []);
 
   return {
     localStream,

@@ -1,6 +1,6 @@
 import { cn } from './cn';
 import { memo } from 'react';
-import Spinner from './Spinner';
+import { Spinner } from './Spinner';
 
 const Skeleton = memo(function Skeleton({ className, animation = 'pulse' }: { className?: string; animation?: 'pulse' | 'wave' }) {
   return (

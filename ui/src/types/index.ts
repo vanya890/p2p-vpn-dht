@@ -46,6 +46,8 @@ export interface TunnelStats {
   packetsSent: number;
   packetsReceived: number;
   uptime: number;
+  nodeId?: string;
+  virtualIp?: string;
 }
 
 export interface AppSettings {

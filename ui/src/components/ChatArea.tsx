@@ -244,7 +244,7 @@ function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileSha
         )}
 
         {sortedMessages.map(msg => {
-          const color = getAvatarColor(msg.senderName);
+          const color = getAvatarColor(msg.senderName || '');
           const isOwn = msg.senderName === 'User' || msg.sender === 'local';
           const isEditing = editingMsg === msg.id;
 

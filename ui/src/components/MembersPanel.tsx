@@ -130,13 +130,13 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
         </button>
       </div>
 
-      {peers.length === 0 ? (
-        <div className="flex items-center justify-center h-48" role="status" aria-live="polite" aria-label="Loading members">
-          <div className="flex flex-col items-center gap-2 animate-in fade-in duration-300">
-            <Spinner size="sm" loading />
-            <span className="text-[10px] text-gray-500">Loading members...</span>
+        {peers.length === 0 ? (
+          <div className="flex items-center justify-center h-48" role="status" aria-live="polite" aria-label="Loading members">
+            <div className="flex flex-col items-center gap-2 animate-in fade-in duration-300">
+              <Spinner size="sm" />
+              <span className="text-[10px] text-gray-500">Loading members...</span>
+            </div>
           </div>
-        </div>
       ) : (
         <div role="list" aria-label="Online members">
           {displayOnline.map((peer, index) => (

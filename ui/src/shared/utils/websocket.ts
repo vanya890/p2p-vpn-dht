@@ -18,7 +18,7 @@ export function isWebSocketOpen(ws: WebSocket | null): boolean {
 }
 
 export function sendMessage(ws: WebSocket | null, message: WebSocketMessage): boolean {
-  if (!isWebSocketOpen(ws)) return false;
+  if (!ws || ws.readyState !== WebSocket.OPEN) return false;
   ws.send(JSON.stringify(message));
   return true;
 }

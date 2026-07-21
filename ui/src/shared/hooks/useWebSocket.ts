@@ -1,4 +1,5 @@
-import { useCallback, useRef, useEffect } from 'react';
+import { useCallback, useRef, useEffect, useState } from 'react';
+import { createWebSocket, isWebSocketOpen, sendMessage } from '../utils/websocket';
 
 export interface ConnectionStatus {
   connected: boolean;
@@ -102,7 +103,5 @@ export function useWebSocket(url: string, autoConnect: boolean = true): WebSocke
     pendingCount: pendingMessagesRef.current.length,
   };
 }
-
-import { useState } from 'react';
 
 export default useWebSocket;

@@ -105,18 +105,3 @@ const Tog = memo(function Tog({ label, value, onChange }: { label: string; value
 });
 
 export default memo(SettingsPanel);
-  return <div><div className="text-[11px] uppercase tracking-widest text-gray-500 font-semibold mb-3">{title}</div><div className="space-y-3">{children}</div></div>;
-}
-function Row({ label, children }: { label: string; children: React.ReactNode }) {
-  return <div className="flex items-center gap-3"><label className="text-xs text-gray-400 w-40 flex-shrink-0">{label}</label><div className="flex-1">{children}</div></div>;
-}
-function Tog({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between">
-      <span className="text-xs text-gray-300">{label}</span>
-      <button onClick={() => onChange(!value)} className={`w-9 h-5 rounded-full transition-colors relative ${value ? 'bg-blue-500' : 'bg-gray-700'}`}>
-        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${value ? 'translate-x-4' : 'translate-x-0.5'}`} />
-      </button>
-    </div>
-  );
-}

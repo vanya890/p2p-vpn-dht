@@ -7,7 +7,7 @@ interface NetworkContextType {
   selectedNetwork: Network | undefined;
   selectedNetworkId: string;
   setSelectedNetworkId: (id: string) => void;
-  settings: AppSettings;
+  settings: AppSettings | null;
   stats: TunnelStats;
   logs: LogEntry[];
   isCreatingNetwork: boolean;
@@ -119,7 +119,6 @@ export function NetworkProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateSettings = useCallback((partial: Partial<AppSettings>) => {
-    setSettings(prev => ({ ...prev, ...partial }));
     addLog('info', 'Settings updated', 'CONFIG');
   }, [addLog]);
 

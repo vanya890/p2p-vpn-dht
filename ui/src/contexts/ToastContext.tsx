@@ -1,13 +1,14 @@
 import { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef, type ReactNode } from 'react';
 
-export type ToastLevel = 'success' | 'error' | 'warning' | 'info';
+export type ToastLevel = 'success' | 'error' | 'warning' | 'info' | 'debug';
 export type ToastPosition = 'bottom-right' | 'bottom-left' | 'top-right' | 'top-left';
 
 export interface Toast {
   id: string;
   message: string;
   level: ToastLevel;
-  timeoutId: NodeJS.Timeout | null;
+  timeoutId: number | null;
+  type?: ToastLevel;
 }
 
 export interface ToastContextType {
@@ -36,12 +37,12 @@ export function ToastProvider({
 }: ToastProviderProps) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [positionState, setPositionState] = useState<ToastPosition>(position);
-  const timeoutsRef = useRef<Map<string, NodeJS.Timeout>>(new Map());
+  const timeoutsRef = useRef<Map<string, number>>(new Map());
   const idCounterRef = useRef(0);
 
   const addToast = useCallback((message: string, level: ToastLevel = 'info', duration: number = defaultDuration) => {
     const id = `toast-${idCounterRef.current++}`;
-    const timeoutId = setTimeout(() => {
+    const timeoutId = window.setTimeout(() => {
       removeToast(id);
     }, duration);
 
@@ -52,7 +53,7 @@ export function ToastProvider({
       if (filtered.length >= maxToasts) {
         const oldest = filtered.shift();
         if (oldest && timeoutsRef.current.has(oldest.id)) {
-          clearTimeout(timeoutsRef.current.get(oldest.id)!);
+          window.clearTimeout(timeoutsRef.current.get(oldest.id)!);
           timeoutsRef.current.delete(oldest.id);
         }
         filtered.push({ id, message, level, timeoutId });
@@ -65,7 +66,7 @@ export function ToastProvider({
   const removeToast = useCallback((id: string) => {
     const timeoutId = timeoutsRef.current.get(id);
     if (timeoutId) {
-      clearTimeout(timeoutId);
+      window.clearTimeout(timeoutId);
       timeoutsRef.current.delete(id);
     }
 
@@ -96,11 +97,12 @@ export function ToastProvider({
     error: 'bg-red-500/90 text-white',
     warning: 'bg-yellow-500/90 text-black',
     info: 'bg-blue-500/90 text-white',
+    debug: 'bg-gray-500/90 text-white',
   }), []);
 
   useEffect(() => {
     return () => {
-      timeoutsRef.current.forEach(timeoutId => clearTimeout(timeoutId));
+      timeoutsRef.current.forEach(timeoutId => window.clearTimeout(timeoutId));
       timeoutsRef.current.clear();
     };
   }, []);
@@ -140,7 +142,6 @@ export function ToastProvider({
     </ToastContext.Provider>
   );
 }
-
 export function useToast() {
   const context = useContext(ToastContext);
   if (!context) {

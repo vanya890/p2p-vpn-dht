@@ -163,10 +163,6 @@ export function useAudioDevices(): AudioDevicesAPI {
     if (gainNodeRef.current) {
       gainNodeRef.current.gain.value = clampedVolume;
     }
-
-    if (destinationRef.current) {
-      destinationRef.current.gain.value = clampedVolume;
-    }
   }, []);
 
   const setOutputDevice = useCallback(async (deviceId: string): Promise<void> => {
