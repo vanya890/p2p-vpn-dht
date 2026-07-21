@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.IO;
 using System.Net;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -241,7 +242,7 @@ public sealed class ActionHandlers
             SenderName = "You",
             Text = text
         };
-        _node.ChannelStore.AddMessage(channelId, msg);
+        _node.ChannelStore.AddMessage(channelId, _node.VirtualIp, _node.NodeIdHex, "You", text);
 
         if (_node.Chat != null)
         {
@@ -402,7 +403,7 @@ public sealed class ActionHandlers
             ReceiverIp = targetIp,
             Text = text
         };
-        _node.ChannelStore.AddDirectMessage(dm);
+        _node.ChannelStore.AddDirectMessage(_node.VirtualIp, _node.NodeIdHex, _node.ContactStore.MyProfile.DisplayName, targetIp, text);
 
         var targetConn = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == targetIp);
         if (targetConn != null)
@@ -427,7 +428,7 @@ public sealed class ActionHandlers
         if (string.IsNullOrEmpty(otherIp))
             return JsonSerializer.Serialize(new { error = "otherIp required" }, _jsonOptions);
 
-        var messages = _node.ChannelStore.GetDirectMessages(_node.VirtualIp, otherIp, limit);
+        var messages = _node.ChannelStore.GetDirectMessages(otherIp, limit);
         _node.ChannelStore.MarkDmAsRead(otherIp);
         var dmChannel = $"dm-{otherIp}";
         return JsonSerializer.Serialize(new { messages = messages.Select(m => new { m.Id, channel = dmChannel, sender = m.SenderIp, senderName = m.SenderName, text = m.Text, timestamp = m.Timestamp, isDM = true }) }, _jsonOptions);

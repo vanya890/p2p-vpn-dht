@@ -21,12 +21,6 @@ public sealed class RateLimiter : IDisposable
     private readonly object _lock = new();
     private bool _disposed;
 
-    private readonly struct RateLimitEntry
-    {
-        public int Count { get; init; }
-        public long WindowStartMs { get; init; }
-    }
-
     public RateLimiter(int maxRequestsPerWindow = 100, int windowMs = 1000, int cleanupIntervalMs = 60000)
     {
         _maxRequests = maxRequestsPerWindow;

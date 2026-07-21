@@ -2,15 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Sockets;
-using System.Windows.Forms;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Bridge;
 using P2pVpnDht.Core;
 using P2pVpnDht.Logging;
-using P2pVpnDht.SystemTray;
 
 namespace P2pVpnDht;
 
@@ -19,15 +18,11 @@ class Program
     private static Node? _node;
     private static UiBridge? _bridge;
     private static FileLoggerProvider? _fileLogger;
-    private static TrayIcon? _tray;
     private static CancellationTokenSource _cts = new();
 
     [STAThread]
     static void Main(string[] args)
     {
-        Application.EnableVisualStyles();
-        Application.SetCompatibleTextRenderingDefault(false);
-
         _fileLogger = new FileLoggerProvider();
 
         var loggerFactory = LoggerFactory.Create(builder =>
@@ -36,19 +31,6 @@ class Program
             builder.SetMinimumLevel(LogLevel.Information);
         });
         var logger = loggerFactory.CreateLogger<Node>();
-
-        Application.ThreadException += (_, e) =>
-        {
-            logger.LogError(e.Exception, "GUI thread exception");
-            MessageBox.Show($"An error occurred:\n{e.Exception.Message}", Constants.AppName,
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-        };
-        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
-        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
-        {
-            if (e.ExceptionObject is Exception ex)
-                logger.LogCritical(ex, "Unhandled domain exception");
-        };
 
         var config = ParseArgs(args);
         _node = new Node(config, logger);
@@ -60,7 +42,7 @@ class Program
         catch (SocketException sex) when (sex.SocketErrorCode == SocketError.AddressAlreadyInUse)
         {
             MessageBox.Show($"Port {config.UdpPort} is already in use.\n\nTry a different port: --port <number>",
-                $"{Constants.AppName} — Port Conflict", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                $"{Constants.AppName} — Port Conflict", MessageBoxButton.OK, MessageBoxImage.Warning);
             _fileLogger?.Dispose();
             return;
         }
@@ -68,7 +50,7 @@ class Program
         {
             logger.LogError(ex, "Node start failed");
             MessageBox.Show($"Failed to start network node:\n{ex.Message}\n\nCheck logs for details.",
-                $"{Constants.AppName} — Startup Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                $"{Constants.AppName} — Startup Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
 
         var bridgePort = Constants.DefaultUiBridgePort;
@@ -92,7 +74,7 @@ class Program
             {
                 logger.LogError(ex2, "UI Bridge failed on all ports");
                 MessageBox.Show($"Cannot start web interface.\n{ex2.Message}",
-                    $"{Constants.AppName} — Bridge Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    $"{Constants.AppName} — Bridge Error", MessageBoxButton.OK, MessageBoxImage.Error);
             }
         }
         catch (Exception ex)
@@ -100,7 +82,6 @@ class Program
             logger.LogError(ex, "UI Bridge failed");
         }
 
-        // Persist the actual node identity so it survives restarts.
         if (string.IsNullOrEmpty(config.PrivateKeyHex))
         {
             config = config with { PrivateKeyHex = _node!.Keys.PrivateKeyHex };
@@ -111,29 +92,11 @@ class Program
             PersistentConfig.Save(config);
         }
 
-        var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
-        guiForm.FormClosed += (_, _) => _cts.Cancel();
-
-        _tray = new TrayIcon(_node!, loggerFactory.CreateLogger<TrayIcon>());
-        _tray.OnExit += () => { guiForm.Close(); _cts.Cancel(); };
-
-        _ = Task.Run(async () =>
-        {
-            while (!_cts.IsCancellationRequested)
-            {
-                try { await Task.Delay(5000, _cts.Token); _tray?.UpdateStatus(); }
-                catch (OperationCanceledException) { break; }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Error in tray status update loop");
-                }
-            }
-        });
-
-        Application.Run(guiForm);
+        var app = new Application();
+        var window = new MainWindow();
+        app.Run(window);
 
         _cts.Cancel();
-        _tray?.Dispose();
         _bridge?.Dispose();
         _node?.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
         _fileLogger?.Dispose();

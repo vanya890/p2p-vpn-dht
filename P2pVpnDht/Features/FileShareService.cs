@@ -5,12 +5,12 @@ using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;
 
+namespace P2pVpnDht.Features;
+
 internal static class FileShareServiceConstants
 {
     public const int MaxPacketSize = Constants.FileChunkSize + 1024;
 }
-
-namespace P2pVpnDht.Features;
 
 /// <summary>
 /// File sharing over VPN tunnel. Chunk-based transfer with progress tracking.

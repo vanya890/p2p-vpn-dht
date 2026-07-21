@@ -42,7 +42,6 @@ public sealed class Node : IAsyncDisposable
     private LanDiscovery? _lanDiscovery;
 
     private WintunAdapter? _tun;
-    private FallbackTunAdapter? _fallbackTun;
     private Task? _dhtRefreshTask;
     private Task? _pexBroadcastTask;
     private Task? _connectionMaintenanceTask;
@@ -270,8 +269,6 @@ public sealed class Node : IAsyncDisposable
 
         if (_tun != null)
             await _tun.StopAsync();
-        if (_fallbackTun != null)
-            _fallbackTun.Dispose();
 
         _transport.Dispose();
         _natTraversal?.Dispose();
@@ -408,16 +405,8 @@ public sealed class Node : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Wintun not available. Using fallback TUN adapter.");
-            _fallbackTun = new FallbackTunAdapter(VirtualIp, _logger);
-            _fallbackTun.OnPacketReceived = async packet =>
-            {
-                if (packet.Length < Constants.MinIpHeaderSize) return;
-                var destIp = ExtractDestIp(packet);
-                if (destIp != null && _ipPool.IsInSubnet(destIp))
-                    await RoutePacketAsync(packet, destIp);
-            };
-            await _fallbackTun.StartAsync(_cts.Token);
+            _logger.LogError(ex, "Failed to start Wintun adapter");
+            throw;
         }
     }
 
@@ -509,8 +498,6 @@ public sealed class Node : IAsyncDisposable
             var plaintext = session.Decrypt(encrypted);
             if (_tun != null)
                 await _tun.WritePacketAsync(plaintext, _cts.Token);
-            else if (_fallbackTun != null)
-                _fallbackTun.EnqueueIncomingPacket(plaintext);
         }
         catch (Exception ex)
         {
