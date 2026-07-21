@@ -122,10 +122,6 @@ public sealed class WintunAdapter : IDisposable
             await _cts.CancelAsync();
             if (_receiveLoop != null)
             {
-<<<<<<< HEAD
-                try { await _receiveLoop; } catch (Exception ex) {
-                    _logger.LogError(ex, "Wintun receive loop error");
-=======
                 try
                 {
                     await _receiveLoop;
@@ -133,7 +129,6 @@ public sealed class WintunAdapter : IDisposable
                 catch (Exception ex)
                 {
                     _logger.LogWarning(ex, "Error waiting for receive loop to complete");
->>>>>>> buttery-gas-origin/buttery-gas
                 }
             }
             _cts.Dispose();
@@ -251,137 +246,6 @@ public sealed class WintunAdapter : IDisposable
 
     private void ConfigureAdapterIp(string adapterName, string ip, string mask)
     {
-<<<<<<< HEAD
-=======
-    }
-
-    /// <summary>
-    /// Запускает Wintun адаптер.
-    /// </summary>
-    public async Task StartAsync(CancellationToken ct)
-    {
-        if (_disposed) throw new ObjectDisposedException(nameof(WintunAdapter));
-
-        _logger.LogInformation("Starting Wintun adapter: {Name} ({Ip}/{Mask}, MTU={Mtu})",
-            _adapterName, _ipAddress, _subnetMask, _mtu);
-
-        // Проверяем наличие wintun.dll
-        var dllPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, WintunDllName);
-        if (!File.Exists(dllPath))
-        {
-            _logger.LogWarning("wintun.dll not found at {Path}. Download from https://wintun.net", dllPath);
-            // В production: скачать автоматически
-        }
-
-        try
-        {
-            // Создаём или открываем адаптер
-            _adapter = WintunCreateAdapter(_adapterName, "P2PVPN", IntPtr.Zero);
-            if (_adapter == IntPtr.Zero)
-            {
-                // Пробуем открыть существующий
-                _adapter = WintunOpenAdapter(_adapterName);
-                if (_adapter == IntPtr.Zero)
-                {
-                    throw new InvalidOperationException("Failed to create/open Wintun adapter");
-                }
-            }
-
-            // Запускаем сессию
-            _session = WintunStartSession(_adapter, 0x400000); // 4MB ring buffer
-            if (_session == IntPtr.Zero)
-            {
-                throw new InvalidOperationException("Failed to start Wintun session");
-            }
-
-            // Настраиваем IP адрес
-            ConfigureIpAddress();
-
-            // Запускаем чтение пакетов
-            _readCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            _readTask = Task.Run(() => ReadLoopAsync(_readCts.Token), ct);
-
-            _logger.LogInformation("Wintun adapter started successfully");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to start Wintun adapter");
-            throw;
-        }
-    }
-
-    /// <summary>
-    /// Читает следующий IP-пакет из адаптера.
-    /// </summary>
-    public async Task<int> ReadPacketAsync(byte[] buffer, CancellationToken ct)
-    {
-        if (_session == IntPtr.Zero) return 0;
-
-        // WintunReceivePacket — blocking call
-        // В реальном коде нужно использовать async pattern
-        return await Task.Run(() =>
-        {
-            var packet = WintunReceivePacket(_session, out var packetSize);
-            if (packet == IntPtr.Zero) return 0;
-
-            if (packetSize <= buffer.Length)
-            {
-                Marshal.Copy(packet, buffer, 0, packetSize);
-            }
-
-            WintunReleaseReceivePacket(_session, packet);
-            return packetSize;
-        }, ct);
-    }
-
-    /// <summary>
-    /// Отправляет IP-пакет через адаптер.
-    /// </summary>
-    public void SendPacket(ReadOnlySpan<byte> packet)
-    {
-        if (_session == IntPtr.Zero) return;
-
-        var sendPtr = WintunAllocateSendPacket(_session, packet.Length);
-        if (sendPtr == IntPtr.Zero) return;
-
-        Marshal.Copy(packet.ToArray(), 0, sendPtr, packet.Length);
-        WintunSendPacket(_session, sendPtr);
-    }
-
-    /// <summary>
-    /// Останавливает адаптер.
-    /// </summary>
-    public async Task StopAsync()
-    {
-        _readCts?.Cancel();
-        if (_readTask != null)
-        {
-            try { await _readTask; } catch (Exception ex) {
-                _logger.LogError(ex, "Wintun read task error");
-            }
-        }
-
-        if (_session != IntPtr.Zero)
-        {
-            WintunEndSession(_session);
-            _session = IntPtr.Zero;
-        }
-
-        if (_adapter != IntPtr.Zero)
-        {
-            WintunCloseAdapter(_adapter);
-            _adapter = IntPtr.Zero;
-        }
-
-        _logger.LogInformation("Wintun adapter stopped");
-    }
-
-    private void ConfigureIpAddress()
-    {
-        // Используем netsh для настройки IP
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
-=======
->>>>>>> buttery-gas-origin/buttery-gas
         try
         {
             var psi = new System.Diagnostics.ProcessStartInfo
