@@ -34,3 +34,21 @@ TestResults/
 config.local.json
 *.pdb
 P2pVpnDht/publish/
+
+# Electron
+ui/dist-app/
+ui/dist-electron/
+ui/dist-electron-release/
+ui/electron/
+ui/electron-builder.json
+ui/postcss.config.mjs
+ui/tsconfig.electron.json
+ui/src/assets/icon.*
+ui/src/assets/*.png
+
+# Temporary files
+*.tmp
+*.tmp.*
+*.txt
+temp_*.txt
+resolved_nat.txt
