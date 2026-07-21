@@ -61,12 +61,8 @@ const Toggle = memo(function Toggle({ children, variant = 'default', label, onCh
       />
       {children && (
         <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
-      )}
+        )}
       </button>
-      {children && (
-        <span className="ml-2 text-sm text-gray-300 select-none">{children}</span>
-      )}
-    </button>
   );
 });
 

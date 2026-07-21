@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, memo } from 'react';
 import { ChevronDown, ChevronRight, Activity, Globe, Server, Users, Timer, ArrowUp, ArrowDown } from 'lucide-react';
 import { Spinner } from '../design-system';
-import { ANIMATION_DURATION } from '../design-system/tokens';
+import { ANIMATION_DURATION, ANIMATION_CLASSES, ANIMATION_KEYFRAMES } from '../design-system/tokens';
 import type { Peer, DHTDetail, Friend } from '../types';
 import ContextMenu, { buildMemberMenu } from './ContextMenu';
 
@@ -29,8 +29,9 @@ function getAvatarColor(name: string) {
 
 function StatusDot({ status }: { status: string }) {
   const color = status === 'connected' ? '#23a55a' : status === 'connecting' ? '#f0b232' : '#80848e';
+  const pulseClass = status === 'connecting' ? 'animate-pulse' : '';
   return (
-    <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-[2.5px] border-[#2b2d31]" style={{ backgroundColor: color }} />
+    <div className={`absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full border-[2.5px] border-[#2b2d31] ${pulseClass}`} style={{ backgroundColor: color }} />
   );
 }
 
@@ -131,14 +132,18 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
 
       {peers.length === 0 ? (
         <div className="flex items-center justify-center h-48" role="status" aria-live="polite" aria-label="Loading members">
-          <div className="flex flex-col items-center gap-2">
+          <div className="flex flex-col items-center gap-2 animate-in fade-in duration-300">
             <Spinner size="sm" loading />
             <span className="text-[10px] text-gray-500">Loading members...</span>
           </div>
         </div>
       ) : (
         <div role="list" aria-label="Online members">
-          {displayOnline.map(renderMember)}
+          {displayOnline.map((peer, index) => (
+            <div key={peer.id} className={ANIMATION_KEYFRAMES.slideInRight} style={{ animationDelay: `${index * 50}ms` }}>
+              {renderMember(peer)}
+            </div>
+          ))}
         </div>
       )}
 
@@ -150,7 +155,11 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
             </span>
           </div>
           <div role="list" aria-label="Offline members">
-            {displayOffline.map(renderMember)}
+            {displayOffline.map((peer, index) => (
+              <div key={peer.id} className={ANIMATION_KEYFRAMES.slideInRight} style={{ animationDelay: `${index * 50}ms` }}>
+                {renderMember(peer)}
+              </div>
+            ))}
           </div>
         </>
       )}

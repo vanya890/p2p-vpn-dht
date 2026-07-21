@@ -70,3 +70,30 @@ export const ANIMATION_DURATION = {
   normal: 300,
   slow: 500,
 };
+
+export const ANIMATION_CLASSES = {
+  fast: `duration-[${ANIMATION_DURATION.fast}ms]`,
+  normal: `duration-[${ANIMATION_DURATION.normal}ms]`,
+  slow: `duration-[${ANIMATION_DURATION.slow}ms]`,
+};
+
+export const ANIMATION_KEYFRAMES = {
+  fadeIn: 'animate-in fade-in duration-300',
+  fadeInSlow: 'animate-in fade-in duration-500',
+  slideInRight: 'animate-in slide-in-from-right-4 duration-300',
+  slideInLeft: 'animate-in slide-in-from-left-4 duration-300',
+  zoomIn: 'animate-in zoom-in-95 duration-300',
+  popIn: 'animate-in zoom-in-90 fade-in duration-200',
+};
+
+export function getDurationClass(duration: keyof typeof ANIMATION_DURATION): string {
+  return ANIMATION_CLASSES[duration];
+}
+
+export function getDurationValue(duration: keyof typeof ANIMATION_DURATION): number {
+  return ANIMATION_DURATION[duration];
+}
+
+export function getAnimationKeyframe(animate: keyof typeof ANIMATION_KEYFRAMES): string {
+  return ANIMATION_KEYFRAMES[animate];
+}

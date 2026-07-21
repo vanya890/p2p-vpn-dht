@@ -1,6 +1,7 @@
 import { useState, memo, useCallback, useMemo } from 'react';
 import { X, Settings, User, Wifi, MessageSquare, FolderOpen, Shield, MapPin } from 'lucide-react';
 import { Modal, Toggle as DesignSystemToggle } from '../design-system';
+import { ANIMATION_KEYFRAMES } from '../design-system/tokens';
 import type { AppSettings } from '../types';
 
 const AVATAR_COLORS = ['#5865f2', '#eb459e', '#fee75c', '#57f287', '#ed4245', '#f47b67', '#e9a040', '#9b59b6'];
@@ -30,21 +31,22 @@ function SettingsModal({ settings, networkInfo, onSave, onClose }: SettingsModal
 
   const avatarButtons = useMemo(() => {
     if (!local) return [];
-    return AVATAR_COLORS.map(color => (
-      <button
-        key={color}
-        onClick={() => upd('avatarColor', color)}
-        className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
-        style={{ backgroundColor: color }}
-      />
+    return AVATAR_COLORS.map((color, index) => (
+      <div key={color} className={ANIMATION_KEYFRAMES.popIn} style={{ animationDelay: `${index * 50}ms` }}>
+        <button
+          onClick={() => upd('avatarColor', color)}
+          className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
+          style={{ backgroundColor: color }}
+        />
+      </div>
     ));
   }, [local, upd]);
 
   return (
     <Modal title="Settings" onClose={onClose}>
-      <div className="w-[540px] max-h-[80vh] bg-[#313338] rounded-xl overflow-hidden flex">
+      <div className={`w-[540px] max-h-[80vh] bg-[#313338] rounded-xl overflow-hidden flex ${ANIMATION_KEYFRAMES.zoomIn}`}>
         {/* Sidebar */}
-        <div className="w-[180px] bg-[#2b2d31] flex flex-col pt-6 px-2">
+        <div className={`w-[180px] bg-[#2b2d31] flex flex-col pt-6 px-2 ${ANIMATION_KEYFRAMES.slideInLeft}`}>
           <div className="text-[11px] font-bold uppercase text-gray-500 px-2 mb-1 tracking-wide">User Settings</div>
           <button className="w-full text-left px-2 py-1.5 rounded text-sm text-white bg-[#404249] flex items-center gap-2 mb-0.5">
             <User size={14} />My Account
@@ -162,15 +164,3 @@ const SettingsToggle = memo(function SettingsToggle({ label, icon, value, onChan
 });
 
 export default memo(SettingsModal);
-  return (
-    <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
-      <div className="flex items-center gap-2 text-sm text-gray-300">
-        {icon}
-        <span>{label}</span>
-      </div>
-      <DesignSystemToggle label={label} onChange={onChange}>
-        {value ? 'On' : 'Off'}
-      </DesignSystemToggle>
-    </div>
-  );
-}

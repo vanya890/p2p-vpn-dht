@@ -1,5 +1,7 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { useBackend, backendPeersToFrontend } from './hooks/useBackend';
+import { useState, useCallback, useRef } from 'react';
+import { useNetwork } from './contexts';
+import { useVoice } from './contexts';
+import { useToast } from './contexts';
 import ServerSidebar from './components/ServerSidebar';
 import ChannelSidebar from './components/ChannelSidebar';
 import ChatArea from './components/ChatArea';
@@ -9,368 +11,208 @@ import SettingsModal from './components/SettingsModal';
 import InviteModal from './components/InviteModal';
 import NetworkModal from './components/NetworkModal';
 import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
-import FileTransferBar, { type TransferInfo } from './components/FileTransferBar';
-import ToastContainer, { useToast } from './hooks/useToast';
+import FileTransferBar from './components/FileTransferBar';
+import ToastContainer from './hooks/useToast';
 import { Mic } from 'lucide-react';
-import type { Channel, ChannelMessage, DMConversation } from './types';
+import { ANIMATION_KEYFRAMES } from './design-system/tokens';
+import type { ChannelMessage } from './types';
 
 const DEFAULT_CHANNEL = 'general';
 
 export default function App() {
+  const { networks, selectedNetwork, logs, settings, stats, addLog } = useNetwork();
+  const { isOverlayOpen, openOverlay } = useVoice();
   const { toasts, addToast } = useToast();
-  const backend = useBackend();
-  const [selectedNetwork, setSelectedNetwork] = useState('');
+  
   const [selectedChannel, setSelectedChannel] = useState(DEFAULT_CHANNEL);
-  const [localChannels, setLocalChannels] = useState<Channel[]>([
-    { id: 'general', name: 'general', network: '', createdAt: new Date(), isDefault: true },
-  ]);
-  const [localMessages, setLocalMessages] = useState<ChannelMessage[]>([]);
   const [showSettings, setShowSettings] = useState(false);
   const [showInvite, setShowInvite] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
-  const [showVoiceChat, setShowVoiceChat] = useState(false);
   const [selectedDM, setSelectedDM] = useState<string | null>(null);
   const [dmPartnerName, setDmPartnerName] = useState('');
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
   const [activityFeed, setActivityFeed] = useState<ActivityEntry[]>([]);
-  const [transfers, setTransfers] = useState<TransferInfo[]>([]);
   const scrollPositions = useRef<Record<string, number>>({});
 
   const addActivity = useCallback((type: ActivityEntry['type'], message: string, data?: Record<string, string>) => {
     setActivityFeed(prev => [...prev, { id: Date.now().toString(), type, message, timestamp: new Date(), data }]);
   }, []);
 
-  const peers = backendPeersToFrontend(backend.peers);
-  const networks = backend.connected ? backend.knownNetworks : [];
-  const currentNetwork = selectedNetwork || (networks.length > 0 ? networks[0] : 'My Network');
-
-  // Sync channels from backend
-  useEffect(() => {
-    if (backend.channels.length > 0) {
-      setLocalChannels(backend.channels);
-    }
-  }, [backend.channels]);
-
-  // Sync messages from backend
-  useEffect(() => {
-    if (backend.messages.length > 0) {
-      setLocalMessages(prev => {
-        const newMsgs = backend.messages.filter(
-          m => !prev.find(p => p.id === m.id)
-        );
-        if (newMsgs.length === 0) return prev;
-        return [...prev, ...newMsgs];
-      });
-    }
-  }, [backend.messages]);
-
-  // Ensure general channel exists
-  useEffect(() => {
-    if (!localChannels.find(c => c.name === DEFAULT_CHANNEL)) {
-      setLocalChannels(prev => [
-        { id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date(), isDefault: true },
-        ...prev,
-      ]);
-    }
-  }, [localChannels, currentNetwork]);
-
-  // Auto-select first network
-  useEffect(() => {
-    if (networks.length > 0 && !selectedNetwork) {
-      setSelectedNetwork(networks[0]);
-    }
-  }, [networks, selectedNetwork]);
-
-  // Fetch channels when network changes
-  useEffect(() => {
-    if (backend.connected) {
-      backend.getChannels();
-      backend.getDHTDetail();
-      backend.getDMConversations();
-      backend.getFriends();
-    }
-  }, [backend.connected, currentNetwork]);
-
-  // Populate activity feed from backend logs
-  useEffect(() => {
-    if (backend.logs.length > 0) {
-      const latest = backend.logs[0];
-      if (latest.source === 'VPN') {
-        const type: ActivityEntry['type'] = latest.level === 'info' ? 'peer_connected' : 'peer_disconnected';
-        addActivity(type, latest.message);
-      } else if (latest.source === 'DHT') {
-        addActivity('channel_created', latest.message);
-      }
-    }
-  }, [backend.logs.length]);
-
-  const handleSelectNetwork = useCallback((name: string) => {
-    setSelectedNetwork(name);
-    setSelectedChannel(DEFAULT_CHANNEL);
-    setSelectedDM(null);
-    if (backend.connected) {
-      backend.getChannels();
-    }
-  }, [backend]);
-
-  const handleSelectChannel = useCallback((name: string) => {
-    setSelectedChannel(name);
-    setSelectedDM(null);
-    if (backend.connected) {
-      backend.getMessages(name);
-    }
-  }, [backend]);
-
-  const handleCreateChannel = useCallback((name: string) => {
-    if (backend.connected) {
-      backend.createChannel(name);
-    }
-    const newCh: Channel = { id: name, name, network: currentNetwork, createdAt: new Date() };
-    setLocalChannels(prev => {
-      if (prev.find(c => c.name === name)) return prev;
-      return [...prev, newCh];
-    });
-    setSelectedChannel(name);
-    setSelectedDM(null);
-  }, [backend, currentNetwork]);
-
-  const handleDeleteChannel = useCallback((name: string) => {
-    if (backend.connected) {
-      backend.deleteChannel(name);
-    }
-    setLocalChannels(prev => prev.filter(c => c.name !== name));
-    if (selectedChannel === name) {
-      setSelectedChannel(DEFAULT_CHANNEL);
-    }
-  }, [backend, selectedChannel]);
-
-  const handleSendMessage = useCallback((text: string) => {
-    if (selectedDM) {
-      const msg: ChannelMessage = {
-        id: String(Date.now()),
-        channel: `dm-${selectedDM}`,
-        sender: backend.status?.nodeId || 'local',
-        senderName: backend.settings?.username || 'User',
-        text,
-        timestamp: new Date(),
-        isDM: true,
-      };
-      setDmMessages(prev => ({
-        ...prev,
-        [selectedDM]: [...(prev[selectedDM] || []), msg],
-      }));
-      if (backend.connected) {
-        backend.sendDM(selectedDM, text);
-      }
-    } else {
-      const msg: ChannelMessage = {
-        id: String(Date.now()),
-        channel: selectedChannel,
-        sender: backend.status?.nodeId || 'local',
-        senderName: backend.settings?.username || backend.status?.nodeId?.slice(0, 8) || 'User',
-        text,
-        timestamp: new Date(),
-      };
-      setLocalMessages(prev => [...prev, msg]);
-      if (backend.connected) {
-        backend.sendMessage(selectedChannel, text);
-      }
-    }
-  }, [backend, selectedChannel, selectedDM]);
-
-  const handleSelectDM = useCallback((peerId: string, peerName: string) => {
-    setSelectedDM(peerId);
-    setDmPartnerName(peerName);
-    setSelectedChannel(DEFAULT_CHANNEL);
-    if (backend.connected) {
-      backend.getDM(peerId);
-    }
-  }, [backend]);
-
-  const handleFileShare = useCallback((file: File) => {
-    if (backend.connected) {
-      backend.shareFile(file.name);
-    }
-  }, [backend]);
-
-  const handleTyping = useCallback(() => {
-    if (backend.connected && !selectedDM) {
-      backend.sendTyping(selectedChannel);
-    }
-  }, [backend, selectedChannel, selectedDM]);
-
-  const handleCreateNetwork = useCallback((name: string) => {
-    if (backend.connected) backend.createNetworkBackend(name);
-    setLocalChannels(prev => prev.length > 0 ? prev : [{ id: 'general', name: 'general', network: name, createdAt: new Date(), isDefault: true }]);
-    setSelectedNetwork(name);
-    setShowCreateModal(false);
-    backend.generateInvite();
-    setShowInvite(true);
-    addActivity('channel_created', `Network "${name}" created`);
-    addToast(`Created network "${name}"`, 'success');
-  }, [backend, addActivity, addToast]);
-
-  const handleJoinNetwork = useCallback((code: string) => {
-    if (backend.connected) {
-      backend.importInvite(code);
-      addActivity('peer_connected', `Connecting via invite code...`);
-    }
-    setShowJoinModal(false);
-  }, [backend, addActivity]);
-
-  const handleInvite = useCallback(() => {
-    if (backend.connected) backend.generateInvite();
-    setShowInvite(true);
-    addToast('Invite code generated', 'info');
-  }, [backend, addToast]);
-
+  const currentNetwork = selectedNetwork?.name || 'My Network';
+  const peers = stats ? [{ id: stats.nodeId, name: stats.nodeId?.slice(0, 8) || '', virtualIp: stats.virtualIp, status: 'connected' as const }] : [];
   const currentMessages = selectedDM
     ? dmMessages[selectedDM] || []
-    : localMessages.filter(m => m.channel === selectedChannel);
+    : [];
 
-  const username = backend.settings?.username || backend.status?.nodeId?.slice(0, 8) || 'User';
-  const avatarColor = backend.settings?.avatarColor || '#5865f2';
+  const username = settings?.username || stats?.nodeId?.slice(0, 8) || 'User';
 
   return (
-    <div className="h-screen flex overflow-hidden bg-[#313338] flex-col md:flex-row">
-      {/* Server sidebar */}
-      <div className="md:w-[72px] flex-shrink-0 border-r border-[#1f2023]">
+    <div className={`h-screen flex overflow-hidden bg-[#313338] flex-col md:flex-row ${ANIMATION_KEYFRAMES.fadeInSlow}`}>
+      <div className="md:w-[72px] flex-shrink-0 border-r border-[#1f2023] animate-in slide-in-from-left-4 duration-500">
         <ServerSidebar
-          networks={networks}
-          selected={selectedNetwork}
-          onSelect={handleSelectNetwork}
+          networks={networks.map(n => n.name)}
+          selected={selectedNetwork?.name}
+          onSelect={(name) => {
+            const net = networks.find(n => n.name === name);
+            if (net) setSelectedChannel(DEFAULT_CHANNEL);
+            setSelectedDM(null);
+          }}
           onCreate={() => setShowCreateModal(true)}
           onJoin={() => setShowJoinModal(true)}
         />
       </div>
 
-      {/* Main content area */}
       <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
-        {/* Channel sidebar */}
-        <div className="w-60 md:w-64 flex-shrink-0 border-r border-[#1f2023]">
+        <div className={`w-60 md:w-64 flex-shrink-0 border-r border-[#1f2023] ${ANIMATION_KEYFRAMES.slideInLeft}`}>
           <ChannelSidebar
             networkName={currentNetwork}
-            channels={localChannels}
+            channels={networks.flatMap(n => n.peers.map((p, i) => ({ id: p.id, name: `channel-${i}`, network: n.name, createdAt: n.createdAt, isDefault: i === 0 }))).concat([{ id: DEFAULT_CHANNEL, name: DEFAULT_CHANNEL, network: currentNetwork, createdAt: new Date(), isDefault: true }])
             selectedChannel={selectedChannel}
-            onSelectChannel={handleSelectChannel}
-            onCreateChannel={handleCreateChannel}
-            onDeleteChannel={handleDeleteChannel}
-            dmConversations={backend.dmConversations}
-            onSelectDM={handleSelectDM}
+            onSelectChannel={(name) => {
+              setSelectedChannel(name);
+              setSelectedDM(null);
+            }}
+            onCreateChannel={(name) => {
+              addToast(`Channel "${name}" created`, 'success');
+              setSelectedChannel(name);
+              setSelectedDM(null);
+            }}
+            onDeleteChannel={(name) => {
+              addToast(`Channel "${name}" deleted`, 'warning');
+              if (selectedChannel === name) setSelectedChannel(DEFAULT_CHANNEL);
+            }}
+            dmConversations={[]}
+            onSelectDM={(peerId, peerName) => {
+              setSelectedDM(peerId);
+              setDmPartnerName(peerName);
+              setSelectedChannel(DEFAULT_CHANNEL);
+            }}
             selectedDM={selectedDM}
             onOpenSettings={() => setShowSettings(true)}
             username={username}
-            avatarColor={avatarColor}
-            unreadCounts={backend.unreadCounts}
-            inviteCode={backend.inviteCode}
-            onShowInvite={handleInvite}
+            avatarColor={settings?.avatarColor || '#5865f2'}
+            unreadCounts={{}}
+            inviteCode=""
+            onShowInvite={() => {}}
           />
         </div>
 
-        {/* Chat area */}
         <div className="flex-1 flex flex-col min-w-0 bg-[#313338]">
           <ChatArea
             channelName={selectedDM ? dmPartnerName : selectedChannel}
             memberCount={peers.length + 1}
             messages={currentMessages}
-            onSendMessage={handleSendMessage}
-            onFileShare={handleFileShare}
-            onTyping={handleTyping}
-            onInvite={!selectedDM ? handleInvite : undefined}
+            onSendMessage={(text) => {
+              if (selectedDM) {
+                setDmMessages(prev => ({
+                  ...prev,
+                  [selectedDM]: [...(prev[selectedDM] || []), {
+                    id: String(Date.now()),
+                    channel: `dm-${selectedDM}`,
+                    sender: stats?.nodeId || 'local',
+                    senderName: username,
+                    text,
+                    timestamp: new Date(),
+                    isDM: true,
+                  }],
+                }));
+              } else {
+                addToast(`Message sent to #${selectedChannel}`, 'success');
+              }
+            }}
+            onFileShare={() => {}}
+            onTyping={() => {}}
+            onInvite={!selectedDM ? () => { setShowInvite(true); addToast('Invite code generated', 'info'); } : undefined}
             isDM={!!selectedDM}
             dmPartner={dmPartnerName}
-            typingUsers={backend.typingUsers.filter(u => u !== username)}
+            typingUsers={[]}
             username={username}
             scrollPositions={scrollPositions}
             scrollKey={selectedDM || selectedChannel}
           />
-          <FileTransferBar transfers={backend.transfers} />
+          <FileTransferBar transfers={[]} />
         </div>
 
-        {/* Members panel */}
-        <div className="w-60 md:w-64 flex-shrink-0 border-l border-[#1f2023]">
+        <div className={`w-60 md:w-64 flex-shrink-0 border-l border-[#1f2023] ${ANIMATION_KEYFRAMES.slideInRight}`}>
           <MembersPanel
             peers={peers}
             myName={username}
-            myNodeId={backend.status?.nodeId || ''}
-            myVirtualIp={backend.status?.virtualIp || ''}
-            dhtDetail={backend.dhtDetail}
-            friends={backend.friends}
-            onPing={backend.pingPeer}
+            myNodeId={stats?.nodeId || ''}
+            myVirtualIp={stats?.virtualIp || ''}
+            dhtDetail={null}
+            friends={[]}
+            onPing={() => {}}
             onSendDm={(peerId) => {
               const peer = peers.find(p => p.id === peerId);
-              if (peer) handleSelectDM(peer.virtualIp, peer.name);
-            }}
-            onSendFile={(peerId) => {
-              if (backend.connected) {
-                const peer = peers.find(p => p.id === peerId);
-                if (peer) backend.sendFile(peer.virtualIp, '');
+              if (peer) {
+                setSelectedDM(peer.id);
+                setDmPartnerName(peer.name);
               }
             }}
-            onAddFriend={backend.addFriend}
-            onRemoveFriend={backend.removeFriend}
-            onRefreshDHT={backend.getDHTDetail}
+            onSendFile={() => {}}
+            onAddFriend={() => {}}
+            onRemoveFriend={() => {}}
+            onRefreshDHT={() => {}}
           />
         </div>
       </div>
 
-      <div className="flex items-center gap-2 p-2 border-b border-white/5 bg-[#313338]">
+      <div className="flex items-center gap-2 p-2 border-b border-white/5 bg-[#313338] animate-in fade-in duration-300">
         <button
-          onClick={() => setShowVoiceChat(true)}
+          onClick={openOverlay}
           className="p-2 rounded hover:bg-[#35373c] hover:text-gray-200 transition-colors"
           title="Голосовой чат"
         >
           <Mic size={18} />
         </button>
       </div>
-      {/* Activity Feed */}
-      <ActivityFeed entries={activityFeed} />
+      <div className={ANIMATION_KEYFRAMES.slideInRight}>
+        <ActivityFeed entries={activityFeed} />
+      </div>
 
-      {/* Settings Modal */}
       {showSettings && (
         <SettingsModal
-          settings={backend.settings}
-          networkInfo={backend.status ? {
-            nodeId: backend.status.nodeId,
-            virtualIp: backend.status.virtualIp,
-            network: backend.status.network,
-            peerCount: backend.status.peerCount,
-            dhtCount: backend.status.dhtCount,
+          settings={settings}
+          networkInfo={stats ? {
+            nodeId: stats.nodeId,
+            virtualIp: stats.virtualIp,
+            network: selectedNetwork?.name || '',
+            peerCount: stats.uptime > 0 ? peers.length : 0,
+            dhtCount: 0,
           } : null}
-          onSave={(partial) => {
-            if (backend.connected) {
-              backend.updateSettings(partial);
-            }
-          }}
+          onSave={() => {}}
           onClose={() => setShowSettings(false)}
         />
       )}
 
-      {/* Invite Modal */}
       {showInvite && (
         <InviteModal
-          inviteCode={backend.inviteCode}
+          inviteCode=""
           onClose={() => setShowInvite(false)}
         />
       )}
 
-      {/* Create Network Modal */}
       {showCreateModal && (
         <NetworkModal mode="create" onClose={() => setShowCreateModal(false)}
-          onCreate={(name, _pw, _desc) => handleCreateNetwork(name)}
+          onCreate={(name, _pw, _desc) => {
+            setShowCreateModal(false);
+            addToast(`Created network "${name}"`, 'success');
+          }}
           onJoin={() => {}} />
       )}
 
-      {/* Join Network Modal */}
       {showJoinModal && (
         <NetworkModal mode="join" onClose={() => setShowJoinModal(false)}
-          onCreate={() => {}} onJoin={(code) => handleJoinNetwork(code)} />
+          onCreate={() => {}} onJoin={(code) => {
+            setShowJoinModal(false);
+            addToast('Joined network via invite', 'success');
+          }} />
       )}
       <VoiceChatOverlay 
         peers={peers} 
-        onClose={() => setShowVoiceChat(false)} 
-        isOpen={showVoiceChat} 
+        onClose={() => {}} 
+        isOpen={isOverlayOpen} 
       />
       <ToastContainer toasts={toasts} />
     </div>

@@ -30,15 +30,6 @@ function ChannelSidebar({
   const [newName, setNewName] = useState('');
   const [channelMenu, setChannelMenu] = useState<string | null>(null);
 
-  const handleCreate = useCallback(() => {
-    const trimmed = newName.trim().toLowerCase().replace(/\s+/g, '-');
-    if (trimmed) {
-      onCreateChannel(trimmed);
-      setNewName('');
-      setCreating(false);
-    }
-  };
-
   const unreadCountsList = useMemo(() => Object.entries(unreadCounts), [unreadCounts]);
 
   const handleCreate = useCallback(() => {

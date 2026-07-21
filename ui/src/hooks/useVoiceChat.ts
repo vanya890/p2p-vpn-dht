@@ -34,6 +34,10 @@ export function useVoiceChat() {
   const audioElementRef = useRef<HTMLAudioElement | null>(null);
 
   const initializeAudio = useCallback(async () => {
+    if (audioContext) {
+      audioContext.close();
+    }
+    
     try {
       const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
       const gain = ctx.createGain();
@@ -60,9 +64,17 @@ export function useVoiceChat() {
         video: false
       });
       
+      if (mediaStreamRef.current) {
+        mediaStreamRef.current.getTracks().forEach(track => track.stop());
+      }
+      
       mediaStreamRef.current = stream;
       setLocalStream(stream);
       setIsMicActive(true);
+      
+      if (audioContext) {
+        audioContext.close();
+      }
       
       const ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
       const gain = ctx.createGain();
@@ -218,11 +230,8 @@ export function useVoiceChat() {
       mediaStreamRef.current = null;
     }
     
-    if (audioElementRef.current) {
-      audioElementRef.current.pause();
-      audioElementRef.current.src = '';
-    }
-  }, []);
+    cleanupAudioElements();
+  }, [cleanupAudioElements]);
 
   const toggleMic = useCallback(() => {
     if (mediaStreamRef.current) {
@@ -236,22 +245,21 @@ export function useVoiceChat() {
 
   const toggleSpeaker = useCallback(() => {
     setIsSpeakerActive(prev => !prev);
-    if (audioElementRef.current) {
-      audioElementRef.current.muted = !isSpeakerActive;
-    }
-  }, [isSpeakerActive]);
+  }, []);
 
   const setCallVolume = useCallback((newVolume: number) => {
     setVolume(newVolume);
     if (gainNode) {
       gainNode.gain.value = newVolume;
     }
-    if (audioElementRef.current) {
-      audioElementRef.current.volume = newVolume;
-    }
   }, [gainNode]);
 
   const connectWebSocket = useCallback(() => {
+    if (wsRef.current) {
+      wsRef.current.onclose = null;
+      wsRef.current.close();
+    }
+    
     const ws = new WebSocket(WS_URL);
     wsRef.current = ws;
 
@@ -311,15 +319,28 @@ export function useVoiceChat() {
     setIsCallActive(true);
   }, [createPeerConnection]);
 
+  const cleanupAudioElements = useCallback(() => {
+    if (audioElementRef.current) {
+      audioElementRef.current.pause();
+      audioElementRef.current.src = '';
+      audioElementRef.current = null;
+    }
+    remoteStreams.forEach(stream => {
+      stream.getTracks().forEach(track => track.stop());
+    });
+  }, [remoteStreams]);
+
   useEffect(() => {
     connectWebSocket();
     return () => {
       if (wsRef.current) {
+        wsRef.current.onclose = null;
         wsRef.current.close();
       }
       endCall();
+      cleanupAudioElements();
     };
-  }, [connectWebSocket, endCall]);
+  }, [connectWebSocket, endCall, cleanupAudioElements]);
 
   useEffect(() => {
     if (remoteStreams.size > 0 && audioContext && gainNode) {
@@ -331,10 +352,17 @@ export function useVoiceChat() {
         audio.play().catch(err => {
           console.error('Audio play failed:', err);
         });
+        if (audioElementRef.current) {
+          audioElementRef.current.pause();
+          audioElementRef.current.src = '';
+        }
         audioElementRef.current = audio;
       });
     }
-  }, [remoteStreams, audioContext, gainNode, volume, isSpeakerActive]);
+    return () => {
+      cleanupAudioElements();
+    };
+  }, [remoteStreams, audioContext, gainNode, volume, isSpeakerActive, cleanupAudioElements]);
 
   return {
     localStream,

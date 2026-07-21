@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { useState, useEffect, useCallback, useRef } from 'react';
-=======
-import { useState, useEffect, memo, useMemo } from 'react';
->>>>>>> buttery-gas-origin/buttery-gas
+import { useState, useEffect, useCallback, useRef, memo, useMemo } from 'react';
 
 interface Toast {
   id: string;

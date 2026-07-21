@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { ANIMATION_DURATION } from './tokens';
+import { ANIMATION_DURATION, ANIMATION_CLASSES } from './tokens';
 
 interface Props {
   children: React.ReactNode;
@@ -30,7 +30,7 @@ export default function Modal({ children, title, onClose, describedBy }: Props) 
       className="fixed inset-0 z-[100] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-[${ANIMATION_DURATION.normal}]" />
+      <div className={`fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity ${ANIMATION_CLASSES.normal}`} />
       <div
         ref={ref}
         role="dialog"

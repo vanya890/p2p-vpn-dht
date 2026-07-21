@@ -137,7 +137,10 @@ function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileSha
       }
     };
     window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    return () => {
+      window.removeEventListener('keydown', handler);
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    };
   }, [editingMsg, messages]);
 
   const handleDragOver = (e: React.DragEvent) => { e.preventDefault(); setIsDragging(true); };
@@ -169,8 +172,9 @@ function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileSha
     setInput(value);
     if (onTyping) {
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
-      onTyping();
-      typingTimerRef.current = window.setTimeout(() => {}, 3000);
+      typingTimerRef.current = window.setTimeout(() => {
+        onTyping();
+      }, 500);
     }
   };
 

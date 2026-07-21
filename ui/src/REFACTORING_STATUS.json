@@ -1,0 +1,16 @@
+export default [
+  { content: 'Create shared/utils directory with reusable functions', status: 'completed', priority: 'high' },
+  { content: 'Extract WebSocket logic from useBackend.ts into useWebSocket.ts', status: 'completed', priority: 'high' },
+  { content: 'Extract backend state management into useBackendState.ts', status: 'completed', priority: 'high' },
+  { content: 'Extract peer discovery logic into usePeerDiscovery.ts', status: 'completed', priority: 'high' },
+  { content: 'Extract file transfer logic into useFileTransfer.ts', status: 'completed', priority: 'medium' },
+  { content: 'Decompose useVoiceChat.ts into useVoiceConnection.ts and useAudioDevices.ts', status: 'completed', priority: 'medium' },
+  { content: 'Create context providers (NetworkContext, VoiceContext, ToastContext)', status: 'completed', priority: 'high' },
+  { content: 'Refactor App.tsx to use context providers (reduced from 378 to 220 lines)', status: 'completed', priority: 'high' },
+  { content: 'Decompose ChatArea.tsx into ChatHeader, MessageList, MessageInput components', status: 'pending', priority: 'medium' },
+  { content: 'Decompose ChannelSidebar.tsx into ChannelList, DMList components', status: 'pending', priority: 'medium' },
+  { content: 'Decompose MembersPanel.tsx into PeerList, DHTInfo components', status: 'pending', priority: 'medium' },
+  { content: 'Decompose VoiceChatOverlay.tsx into VoiceControls, PeerSelection components', status: 'pending', priority: 'medium' },
+  { content: 'Set up ESLint configuration with rules for consistency and best practices', status: 'pending', priority: 'low' },
+  { content: 'Create documentation for new architecture and component usage', status: 'pending', priority: 'low' }
+];

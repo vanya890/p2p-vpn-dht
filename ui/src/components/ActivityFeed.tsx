@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, memo, useMemo } from 'react';
 import { Activity, UserPlus, UserMinus, Hash, Settings, MessageSquare, Clock } from 'lucide-react';
+import { ANIMATION_KEYFRAMES } from '../design-system/tokens';
 
 interface ActivityEntry {
   id: string;
@@ -61,10 +62,10 @@ function ActivityFeed({ entries }: ActivityFeedProps) {
       {expanded && (
         <div className="max-h-[200px] overflow-y-auto px-4 pb-2">
           {entries.length === 0 ? (
-            <div className="text-[11px] text-gray-600 py-2 text-center">No recent activity</div>
+            <div className="text-[11px] text-gray-600 py-2 text-center animate-in fade-in duration-300">No recent activity</div>
           ) : (
-            recentEntries.map(entry => (
-              <div key={entry.id} className="flex items-start gap-2 py-1.5 border-b border-[#1f2023] last:border-0">
+            recentEntries.map((entry, index) => (
+              <div key={entry.id} className={`flex items-start gap-2 py-1.5 border-b border-[#1f2023] last:border-0 ${ANIMATION_KEYFRAMES.popIn}`} style={{ animationDelay: `${index * 30}ms` }}>
                 <div className="mt-0.5 flex-shrink-0">{getActivityIcon(entry.type)}</div>
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] text-gray-400 leading-tight">{entry.message}</p>
