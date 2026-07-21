@@ -22,8 +22,10 @@ public partial class App : Application
         // Глобальная обработка исключений
         DispatcherUnhandledException += (s, args) =>
         {
-            MessageBox.Show($"Ошибка: {args.Exception.Message}", "P2P VPN DHT", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
+            var ex = args.Exception;
+            var msg = $"Ошибка: {ex.Message}\n\nType: {ex.GetType().FullName}\nSource: {ex.Source}\nTargetSite: {ex.TargetSite}\nStackTrace:\n{ex.StackTrace}";
+            MessageBox.Show(msg, "P2P VPN DHT", MessageBoxButton.OK, MessageBoxImage.Error);
         };
         
         _fileLogger = new FileLoggerProvider();
@@ -93,6 +95,22 @@ public partial class App : Application
         else
         {
             PersistentConfig.Save(config);
+        }
+        
+        try
+        {
+            if (logger == null)
+            {
+                throw new InvalidOperationException("Logger is null in App.xaml.cs");
+            }
+            var mainWindow = new MainWindow(logger);
+            mainWindow.Show();
+        }
+        catch (Exception ex)
+        {
+            var msg = $"App startup error: {ex.Message}\n\n{ex.StackTrace}";
+            MessageBox.Show(msg, "P2P VPN DHT", MessageBoxButton.OK, MessageBoxImage.Error);
+            throw;
         }
         
         var cts = new CancellationTokenSource();

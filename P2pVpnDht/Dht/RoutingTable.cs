@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Dht;
@@ -13,7 +14,7 @@ public sealed class RoutingTable
     private readonly KBucket[] _buckets;
     private readonly object _lock = new();
 
-    public RoutingTable(byte[] ownNodeId, int k = Constants.DhtKBucketSize)
+    public RoutingTable(byte[] ownNodeId, int k = Constants.DhtKBucketSize, ILogger? logger = null)
     {
         if (ownNodeId.Length != 32)
             throw new ArgumentException("NodeID must be 32 bytes");
@@ -21,7 +22,7 @@ public sealed class RoutingTable
         _k = k;
         _buckets = new KBucket[256];
         for (int i = 0; i < 256; i++)
-            _buckets[i] = new KBucket(k);
+            _buckets[i] = new KBucket(k, logger);
     }
 
     public bool AddOrUpdate(NodeRecord record)

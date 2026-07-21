@@ -17,17 +17,24 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel;
     private readonly ILogger _logger;
 
-    public MainWindow()
+    public MainWindow(ILogger logger)
     {
-        var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
-        _logger = loggerFactory.CreateLogger<MainWindow>();
-        InitializeComponent();
-        _viewModel = new MainViewModel();
-        DataContext = _viewModel;
-        PeersGrid.ItemsSource = _viewModel.Peers;
+        try
+        {
+            _logger = logger;
+            InitializeComponent();
+            _viewModel = new MainViewModel(logger);
+            DataContext = _viewModel;
+            PeersGrid.ItemsSource = _viewModel.Peers;
 
-        // Загрузка сохранённых настроек
-        LoadSettings();
+            // Загрузка сохранённых настроек
+            LoadSettings();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"MainWindow constructor error: {ex.Message}\n{ex.StackTrace}", "Error", MessageBoxButton.OK, MessageBoxImage.Error);
+            throw;
+        }
     }
 
     private async void OnCreateNetworkClick(object sender, RoutedEventArgs e)
@@ -164,7 +171,7 @@ public partial class MainWindow : Window
         {
             StatusIndicator.Fill = System.Windows.Media.Brushes.LimeGreen;
             StatusText.Text = "Подключено";
-            MyIpText.Text = $"Мой IP: {_node?.LocalEndpoint.Address}";
+            MyIpText.Text = _node?.LocalEndpoint != null ? $"Мой IP: {_node.LocalEndpoint.Address}" : "Мой IP: ---";
             PeerCountText.Text = "Пиров: 0";
         }
         else

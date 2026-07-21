@@ -38,7 +38,7 @@ public sealed class KademliaEngine
         _transport = transport;
         _config = config;
         _logger = logger;
-        _table = new RoutingTable(nodeId, Constants.DhtKBucketSize);
+        _table = new RoutingTable(nodeId, Constants.DhtKBucketSize, logger);
         _peerRateLimiter = new RateLimiter(MaxMessagesPerPeerPerSecond, windowMs: 1000, cleanupIntervalMs: 60000);
     }
 

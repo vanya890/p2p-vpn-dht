@@ -10,10 +10,21 @@ public partial class MainViewModel : ObservableObject
     public ObservableCollection<PeerViewModel> Peers { get; } = new();
     public ILogger<MainViewModel> Logger { get; }
 
-    public MainViewModel()
+    public MainViewModel(ILogger logger)
     {
-        using var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());
-        Logger = loggerFactory.CreateLogger<MainViewModel>();
+        try
+        {
+            Logger = logger as ILogger<MainViewModel>;
+            if (Logger == null)
+            {
+                var loggerFactory = LoggerFactory.Create(builder => { });
+                Logger = loggerFactory.CreateLogger<MainViewModel>();
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException($"MainViewModel constructor error: {ex.Message}", ex);
+        }
     }
 
     public void UpdatePeers(IReadOnlyList<NodeRecord> records)
