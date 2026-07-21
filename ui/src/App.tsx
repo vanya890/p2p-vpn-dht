@@ -4,12 +4,14 @@ import ServerSidebar from './components/ServerSidebar';
 import ChannelSidebar from './components/ChannelSidebar';
 import ChatArea from './components/ChatArea';
 import MembersPanel from './components/MembersPanel';
+import VoiceChatOverlay from './components/VoiceChatOverlay';
 import SettingsModal from './components/SettingsModal';
 import InviteModal from './components/InviteModal';
 import NetworkModal from './components/NetworkModal';
 import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
 import FileTransferBar, { type TransferInfo } from './components/FileTransferBar';
 import ToastContainer, { useToast } from './hooks/useToast';
+import { Mic } from 'lucide-react';
 import type { Channel, ChannelMessage, DMConversation } from './types';
 
 const DEFAULT_CHANNEL = 'general';
@@ -27,6 +29,7 @@ export default function App() {
   const [showInvite, setShowInvite] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showJoinModal, setShowJoinModal] = useState(false);
+  const [showVoiceChat, setShowVoiceChat] = useState(false);
   const [selectedDM, setSelectedDM] = useState<string | null>(null);
   const [dmPartnerName, setDmPartnerName] = useState('');
   const [dmMessages, setDmMessages] = useState<Record<string, ChannelMessage[]>>({});
@@ -312,6 +315,15 @@ export default function App() {
         </div>
       </div>
 
+      <div className="flex items-center gap-2 p-2 border-b border-white/5 bg-[#313338]">
+        <button
+          onClick={() => setShowVoiceChat(true)}
+          className="p-2 rounded hover:bg-[#35373c] hover:text-gray-200 transition-colors"
+          title="Голосовой чат"
+        >
+          <Mic size={18} />
+        </button>
+      </div>
       {/* Activity Feed */}
       <ActivityFeed entries={activityFeed} />
 
@@ -355,6 +367,11 @@ export default function App() {
         <NetworkModal mode="join" onClose={() => setShowJoinModal(false)}
           onCreate={() => {}} onJoin={(code) => handleJoinNetwork(code)} />
       )}
+      <VoiceChatOverlay 
+        peers={peers} 
+        onClose={() => setShowVoiceChat(false)} 
+        isOpen={showVoiceChat} 
+      />
       <ToastContainer toasts={toasts} />
     </div>
   );
