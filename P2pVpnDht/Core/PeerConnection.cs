@@ -13,6 +13,7 @@ public sealed class PeerConnection : IDisposable
 
     public Dht.NodeRecord Record { get; }
     public string VirtualIp { get; }
+    public string EndpointKey { get; }
     public DateTime ConnectedAt { get; }
     public DateTime LastActivity
     {
@@ -31,6 +32,7 @@ public sealed class PeerConnection : IDisposable
     {
         Record = record;
         VirtualIp = virtualIp;
+        EndpointKey = record.Endpoint.ToString();
         ConnectedAt = DateTime.UtcNow;
         _lastActivity = DateTime.UtcNow;
     }
@@ -74,8 +76,14 @@ public sealed class PeerConnection : IDisposable
         return Math.Round(Math.Sqrt(sumSqDiff / values.Length), 1);
     }
 
-    public override string ToString() =>
-        $"{Convert.ToHexString(Record.NodeId)[..8]}... @ {Record.Endpoint} -> {VirtualIp}";
+    public override string ToString() => _cachedToString ??= FormatToString();
+
+    private string FormatToString()
+    {
+        return $"{Convert.ToHexString(Record.NodeId)[..8]}... @ {Record.Endpoint} -> {VirtualIp}";
+    }
+
+    private string? _cachedToString;
 
     public void Dispose() { }
 }

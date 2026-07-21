@@ -293,7 +293,7 @@ public sealed class UiBridge : IDisposable
         _ = BroadcastEventAsync("stats_update", _dataProviders.GetStats());
     }
 
-    public ValueTask BroadcastEventAsync(string eventType, object data)
+    public async ValueTask BroadcastEventAsync(string eventType, object data)
     {
         var json = JsonSerializer.Serialize(new
         {
@@ -310,18 +310,26 @@ public sealed class UiBridge : IDisposable
             snapshot = _clients.ToArray();
         }
 
+        var tasks = new List<Task>(snapshot.Length);
         foreach (var ws in snapshot)
         {
             if (ws.State != WebSocketState.Open) continue;
-            try
-            {
-                var sendTask = ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, CancellationToken.None);
-                    sendTask.Wait(Constants.BroadcastWaitTimeoutMs);
-            }
-            catch { }
+            tasks.Add(SendAsync(ws, bytes));
         }
 
-        return ValueTask.CompletedTask;
+        if (tasks.Count > 0)
+            await Task.WhenAll(tasks);
+    }
+
+    private async Task SendAsync(WebSocket ws, byte[] bytes)
+    {
+        try
+        {
+            using var timeoutToken = new CancellationTokenSource(Constants.BroadcastWaitTimeoutMs);
+            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
+        }
+        catch (OperationCanceledException) { }
+        catch { }
     }
 
     public void Dispose()

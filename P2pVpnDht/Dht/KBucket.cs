@@ -58,9 +58,12 @@ public sealed class KBucket
 
     private NodeRecord? FindByEndpoint(IPEndPoint endpoint)
     {
-        foreach (var r in _records)
-            if (r.Endpoint.Address.Equals(endpoint.Address) && r.Endpoint.Port == endpoint.Port)
-                return r;
+        lock (_lock)
+        {
+            foreach (var r in _records)
+                if (r.Endpoint.Address.Equals(endpoint.Address) && r.Endpoint.Port == endpoint.Port)
+                    return r;
+        }
         return null;
     }
 

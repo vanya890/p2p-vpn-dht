@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Threading;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;
@@ -18,10 +19,10 @@ public sealed class KademliaEngine
     private readonly Config _config;
     private readonly ILogger _logger;
     private readonly RoutingTable _table;
-    private readonly Dictionary<Guid, TaskCompletionSource<byte[]>> _pendingRequests = new();
+    private readonly Dictionary<ulong, TaskCompletionSource<byte[]>> _pendingRequests = new();
     private readonly object _pendingLock = new();
-    private readonly ConcurrentDictionary<string, (int Count, long WindowStartMs)> _peerRateLimit = new();
-    private const int MaxMessagesPerPeerPerSecond = 20;
+    private long _txIdCounter = 0;
+    private readonly RateLimiter _peerRateLimiter;
 
     private const byte MsgPing = 0x01;
     private const byte MsgPong = 0x02;
@@ -35,6 +36,7 @@ public sealed class KademliaEngine
         _config = config;
         _logger = logger;
         _table = new RoutingTable(nodeId, Constants.DhtKBucketSize);
+        _peerRateLimiter = new RateLimiter(MaxMessagesPerPeerPerSecond, windowMs: 1000, cleanupIntervalMs: 60000);
     }
 
     public int PeerCount => _table.TotalCount;
@@ -55,17 +57,7 @@ public sealed class KademliaEngine
 
     private bool IsPeerRateLimited(IPEndPoint remote)
     {
-        var key = remote.ToString();
-        var now = Environment.TickCount64;
-        var entry = _peerRateLimit.AddOrUpdate(key,
-            _ => (1, now),
-            (_, existing) =>
-            {
-                if (now - existing.WindowStartMs > 1000)
-                    return (1, now);
-                return (existing.Count + 1, existing.WindowStartMs);
-            });
-        return entry.Count > MaxMessagesPerPeerPerSecond;
+        return _peerRateLimiter.IsLimited(remote.ToString());
     }
 
     public async Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
@@ -79,10 +71,10 @@ public sealed class KademliaEngine
         }
 
         var msgType = payload[0];
-        var txid = payload[1..17];
-        var senderNodeId = payload[17..49];
+        var txid = new ArraySegment<byte>(payload, 1, 16);
+        var senderNodeId = new ArraySegment<byte>(payload, 17, 32);
 
-        var hasRealId = senderNodeId.Any(b => b != 0);
+        var hasRealId = senderNodeId.Array!.Any(b => b != 0);
 
         if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
         {
@@ -160,7 +152,9 @@ public sealed class KademliaEngine
     public async Task RefreshAsync(CancellationToken ct)
     {
         var all = _table.GetAll();
-        foreach (var peer in all.Take(Constants.DhtRefreshPeerLimit))
+        var count = Math.Min(all.Count, Constants.DhtRefreshPeerLimit);
+        
+        foreach (var peer in all.Take(count))
         {
             if (!peer.IsAlive)
             {
@@ -185,9 +179,10 @@ public sealed class KademliaEngine
     {
         lock (_pendingLock)
         {
-            if (_pendingRequests.TryGetValue(new Guid(txid.Span), out var tcs))
+            var key = BinaryPrimitives.ReadUInt64BigEndian(txid.Span);
+            if (_pendingRequests.TryGetValue(key, out var tcs))
             {
-                _pendingRequests.Remove(new Guid(txid.Span));
+                _pendingRequests.Remove(key);
                 tcs.TrySetResult(extra.ToArray());
             }
         }
@@ -209,9 +204,10 @@ public sealed class KademliaEngine
 
         lock (_pendingLock)
         {
-            if (_pendingRequests.TryGetValue(new Guid(txid.Span), out var tcs))
+            var key = BinaryPrimitives.ReadUInt64BigEndian(txid.Span);
+            if (_pendingRequests.TryGetValue(key, out var tcs))
             {
-                _pendingRequests.Remove(new Guid(txid.Span));
+                _pendingRequests.Remove(key);
                 tcs.TrySetResult(payload.ToArray());
             }
         }
@@ -219,8 +215,8 @@ public sealed class KademliaEngine
 
     private async Task<byte[]?> SendPingAsync(IPEndPoint target, CancellationToken ct)
     {
-        var txid = Guid.NewGuid();
-        var msg = BuildMessage(MsgPing, txid.ToByteArray(), _nodeId, Array.Empty<byte>());
+        var txid = GenerateTransactionId();
+        var msg = BuildMessage(MsgPing, txid, _nodeId, Array.Empty<byte>());
         var tcs = RegisterPending(txid);
         await _transport.SendAsync(target, msg);
 
@@ -233,15 +229,15 @@ public sealed class KademliaEngine
         }
         catch
         {
-            _pendingRequests.Remove(txid);
+            _pendingRequests.Remove(BitConverter.UInt64BigEndian(txid.AsSpan(0, 8)));
             return null;
         }
     }
 
     private async Task SendFindNodeAsync(IPEndPoint target, byte[] targetNodeId, CancellationToken ct)
     {
-        var txid = Guid.NewGuid();
-        var msg = BuildMessage(MsgFindNode, txid.ToByteArray(), _nodeId, targetNodeId);
+        var txid = GenerateTransactionId();
+        var msg = BuildMessage(MsgFindNode, txid, _nodeId, targetNodeId);
         var tcs = RegisterPending(txid);
         await _transport.SendAsync(target, msg);
 
@@ -254,15 +250,27 @@ public sealed class KademliaEngine
         }
         catch
         {
-            _pendingRequests.Remove(txid);
+            _pendingRequests.Remove(BitConverter.UInt64BigEndian(txid.AsSpan(0, 8)));
         }
     }
 
-    private TaskCompletionSource<byte[]> RegisterPending(Guid txid)
+    private byte[] GenerateTransactionId()
+    {
+        var id = Interlocked.Increment(ref _txIdCounter);
+        var bytes = new byte[16];
+        BinaryPrimitives.WriteInt64BigEndian(bytes.AsSpan(0, 8), id);
+        BinaryPrimitives.WriteInt64BigEndian(bytes.AsSpan(8), id);
+        return bytes;
+    }
+
+    private TaskCompletionSource<byte[]> RegisterPending(byte[] txid)
     {
         var tcs = new TaskCompletionSource<byte[]>();
         lock (_pendingLock)
-            _pendingRequests[txid] = tcs;
+        {
+            var key = BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8));
+            _pendingRequests[key] = tcs;
+        }
         return tcs;
     }
 

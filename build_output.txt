@@ -1,0 +1,15 @@
+  Определение проектов для восстановления...
+  Все проекты обновлены для восстановления.
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\App.xaml(9,18): error MC3074: тег "BundledTheme" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 9 позиция 18. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\MainWindow.xaml(24,14): error MC3074: тег "PackIcon" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 24 позиция 14. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\SettingsWindow.xaml(21,59): error MC3072: свойство "HintAssist.Hint" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 21 позиция 59. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+
+Ошибка сборки.
+
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\App.xaml(9,18): error MC3074: тег "BundledTheme" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 9 позиция 18. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\MainWindow.xaml(24,14): error MC3074: тег "PackIcon" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 24 позиция 14. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\SettingsWindow.xaml(21,59): error MC3072: свойство "HintAssist.Hint" не существует в пространстве имен XML "http://materialdesigninxaml.net/winfx/xaml/themes". Строка 21 позиция 59. [S:\Work\p2p-vpn-dht\.gigacode_vsc\worktrees\eminent-neem\P2pVpnDht\P2pVpnDht.csproj]
+    Предупреждений: 0
+    Ошибок: 3
+
+Прошло времени 00:00:00.83

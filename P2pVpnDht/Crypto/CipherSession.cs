@@ -38,6 +38,8 @@ public sealed class CipherSession
         _recvKey = recvKey;
     }
 
+    private const int MaxCipherBufferSize = 4096;
+
     public byte[] Encrypt(ReadOnlySpan<byte> plaintext)
     {
         lock (_sendLock)
@@ -49,20 +51,34 @@ public sealed class CipherSession
             Span<byte> nonce = stackalloc byte[12];
             System.Buffers.Binary.BinaryPrimitives.WriteUInt64BigEndian(nonce, seq);
 
-            var ciphertextBuf = ArrayPool<byte>.Shared.Rent(plaintext.Length);
+            bool usePool = plaintext.Length > MaxCipherBufferSize;
+            byte[]? ciphertextBuf = null;
             try
             {
                 Span<byte> tag = stackalloc byte[16];
+                Span<byte> cipherSpan;
+                
+                if (usePool)
+                {
+                    ciphertextBuf = ArrayPool<byte>.Shared.Rent(plaintext.Length);
+                    cipherSpan = ciphertextBuf.AsSpan(0, plaintext.Length);
+                }
+                else
+                {
+                    cipherSpan = stackalloc byte[plaintext.Length];
+                }
+                
                 using var aes = new AesGcm(_sendKey, 16);
-                aes.Encrypt(nonce, plaintext, ciphertextBuf.AsSpan(0, plaintext.Length), tag);
+                aes.Encrypt(nonce, plaintext, cipherSpan, tag);
 
                 nonce.CopyTo(result.AsSpan(8));
                 tag.CopyTo(result.AsSpan(20));
-                ciphertextBuf.AsSpan(0, plaintext.Length).CopyTo(result.AsSpan(36));
+                cipherSpan.CopyTo(result.AsSpan(36));
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(ciphertextBuf);
+                if (usePool && ciphertextBuf != null)
+                    ArrayPool<byte>.Shared.Return(ciphertextBuf);
             }
 
             return result;
@@ -118,18 +134,32 @@ public sealed class CipherSession
                 _recvInitialized = true;
             }
 
-            var plaintextBuf = ArrayPool<byte>.Shared.Rent(ciphertext.Length);
+            bool usePool = ciphertext.Length > MaxCipherBufferSize;
+            byte[]? plaintextBuf = null;
             try
             {
+                Span<byte> plainSpan;
+                
+                if (usePool)
+                {
+                    plaintextBuf = ArrayPool<byte>.Shared.Rent(ciphertext.Length);
+                    plainSpan = plaintextBuf.AsSpan(0, ciphertext.Length);
+                }
+                else
+                {
+                    plainSpan = stackalloc byte[ciphertext.Length];
+                }
+                
                 using var aes = new AesGcm(_recvKey, 16);
-                aes.Decrypt(nonce, ciphertext, tag, plaintextBuf.AsSpan(0, ciphertext.Length));
+                aes.Decrypt(nonce, ciphertext, tag, plainSpan);
                 var plaintext = new byte[ciphertext.Length];
-                plaintextBuf.AsSpan(0, ciphertext.Length).CopyTo(plaintext);
+                plainSpan.CopyTo(plaintext);
                 return plaintext;
             }
             finally
             {
-                ArrayPool<byte>.Shared.Return(plaintextBuf);
+                if (usePool && plaintextBuf != null)
+                    ArrayPool<byte>.Shared.Return(plaintextBuf);
             }
         }
     }

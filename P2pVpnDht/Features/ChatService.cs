@@ -10,7 +10,8 @@ public sealed class ChatService
 {
     private readonly Node _node;
     private readonly ILogger _logger;
-    private readonly List<ChatMessage> _history = new();
+    private readonly Queue<ChatMessage> _history = new();
+    private const int MaxHistoryCapacity = 1000;
     private readonly Dictionary<string, DateTime> _typingUsers = new();
     private readonly object _lock = new();
 
@@ -37,7 +38,9 @@ public sealed class ChatService
 
         lock (_lock)
         {
-            _history.Add(msg);
+            _history.Enqueue(msg);
+            while (_history.Count > MaxHistoryCapacity)
+                _history.Dequeue();
         }
 
         var payload = SerializeMessage(msg);
@@ -52,9 +55,9 @@ public sealed class ChatService
             var msg = DeserializeMessage(data);
             lock (_lock)
             {
-                _history.Add(msg);
-                if (_history.Count > Constants.MaxChatHistory)
-                    _history.RemoveAt(0);
+                _history.Enqueue(msg);
+                while (_history.Count > MaxHistoryCapacity)
+                    _history.Dequeue();
             }
 
             _logger.LogInformation("Chat received from {Ip}: {Text}", msg.SenderIp, msg.Text);

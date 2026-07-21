@@ -59,7 +59,7 @@ public sealed class Node : IAsyncDisposable
     public string NodeIdHex => Convert.ToHexString(_nodeId)[..Constants.NodeIdDisplayLength];
     public string VirtualIp { get; private set; } = "";
     public int PeerCount { get { lock (_connLock) return _connections.Count; } }
-    public IReadOnlyDictionary<string, PeerConnection> Connections { get { lock (_connLock) return _connections.ToDictionary(kv => kv.Key, kv => kv.Value); } }
+    public IReadOnlyDictionary<string, PeerConnection> Connections => _connections;
     public IpPool IpPool => _ipPool;
     public KademliaEngine Dht => _dht;
     public Config Config => _config;

@@ -5,6 +5,11 @@ using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;
 
+internal static class FileShareServiceConstants
+{
+    public const int MaxPacketSize = Constants.FileChunkSize + 1024;
+}
+
 namespace P2pVpnDht.Features;
 
 /// <summary>
@@ -89,6 +94,7 @@ public sealed class FileShareService
         OnTransferStarted?.Invoke(transfer);
 
         var readBuf = ArrayPool<byte>.Shared.Rent(Constants.FileChunkSize);
+        var packetPool = ArrayPool<byte>.Create(FileShareServiceConstants.MaxPacketSize, 16);
         try
         {
             using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read,
@@ -101,7 +107,7 @@ public sealed class FileShareService
                 var read = await fs.ReadAsync(readBuf.AsMemory(0, Constants.FileChunkSize), ct);
                 if (read == 0) break;
 
-                var packet = ArrayPool<byte>.Shared.Rent(5 + read);
+                var packet = packetPool.Rent(FileShareServiceConstants.MaxPacketSize);
                 try
                 {
                     packet[0] = Constants.MsgFileChunk;
@@ -114,7 +120,7 @@ public sealed class FileShareService
                 }
                 finally
                 {
-                    ArrayPool<byte>.Shared.Return(packet);
+                    packetPool.Return(packet);
                 }
 
                 bytesSent += read;
@@ -127,18 +133,33 @@ public sealed class FileShareService
                 await Task.Delay(10, ct);
             }
 
-            var donePacket = new byte[5];
-            donePacket[0] = Constants.MsgFileDone;
-            BinaryPrimitives.WriteInt32BigEndian(donePacket.AsSpan(1), chunkIndex);
-            var doneTarget = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
-            if (doneTarget != null)
-                await _node.SendMessageToPeerAsync(doneTarget.Record.Endpoint, donePacket, ct);
+            var donePacket = packetPool.Rent(FileShareServiceConstants.MaxPacketSize);
+            try
+            {
+                try
+                {
+                    donePacket[0] = Constants.MsgFileDone;
+                    BinaryPrimitives.WriteInt32BigEndian(donePacket.AsSpan(1), chunkIndex);
+                    var doneTarget = _node.Connections.Values.FirstOrDefault(c => c.VirtualIp == virtualIp);
+                    if (doneTarget != null)
+                        await _node.SendMessageToPeerAsync(doneTarget.Record.Endpoint, donePacket, ct);
 
-            transfer.Status = TransferStatus.Completed;
-            transfer.Progress = 100;
-            OnTransferCompleted?.Invoke(transfer);
+                    transfer.Status = TransferStatus.Completed;
+                    transfer.Progress = 100;
+                    OnTransferCompleted?.Invoke(transfer);
 
-            _logger.LogInformation("File sent: {Name} to {Ip}", transfer.FileName, virtualIp);
+                    _logger.LogInformation("File sent: {Name} to {Ip}", transfer.FileName, virtualIp);
+                }
+                finally
+                {
+                    packetPool.Return(donePacket);
+                }
+            }
+            catch
+            {
+                packetPool.Return(donePacket);
+                throw;
+            }
         }
         catch (Exception ex)
         {

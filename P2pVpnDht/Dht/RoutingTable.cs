@@ -61,37 +61,60 @@ public sealed class RoutingTable
         return false;
     }
 
+    private readonly NodeRecord[] _findNearestBuffer = new NodeRecord[Constants.DhtKBucketSize * 256];
+
     public IReadOnlyList<NodeRecord> FindNearest(byte[] targetNodeId, int? count = null)
     {
         count ??= _k;
-        var all = new List<NodeRecord>();
-        lock (_lock)
-            foreach (var bucket in _buckets)
-                all.AddRange(bucket.GetRecords());
+        int actualCount = 0;
 
-        var entries = new List<(NodeRecord Record, byte[] Distance)>(all.Count);
-        foreach (var node in all)
+        lock (_lock)
         {
-            var dist = new byte[32];
-            Distance.Xor(targetNodeId, node.NodeId, dist);
-            entries.Add((node, dist));
+            foreach (var bucket in _buckets)
+            {
+                foreach (var record in bucket.GetRecords())
+                {
+                    if (actualCount >= _findNearestBuffer.Length) break;
+                    _findNearestBuffer[actualCount++] = record;
+                }
+            }
         }
 
-        entries.Sort((a, b) => Distance.Compare(a.Distance, b.Distance));
+        Span<byte> distanceBuffer = stackalloc byte[32];
+        Array.Sort(_findNearestBuffer, 0, actualCount, Comparer<NodeRecord>.Create((a, b) =>
+        {
+            Distance.Xor(targetNodeId, a.NodeId, distanceBuffer);
+            var distA = distanceBuffer;
+            Distance.Xor(targetNodeId, b.NodeId, distanceBuffer);
+            var distB = distanceBuffer;
+            return Distance.Compare(distA, distB);
+        }));
 
-        var result = new List<NodeRecord>(count.Value);
-        for (int i = 0; i < Math.Min(count.Value, entries.Count); i++)
-            result.Add(entries[i].Record);
-        return result;
+        return new ArraySegment<NodeRecord>(_findNearestBuffer, 0, Math.Min(count.Value, actualCount));
     }
 
     public IReadOnlyList<NodeRecord> GetAll()
     {
-        var all = new List<NodeRecord>();
         lock (_lock)
+        {
+            int total = 0;
             foreach (var bucket in _buckets)
-                all.AddRange(bucket.GetRecords());
-        return all;
+                total += bucket.Count;
+
+            var all = new NodeRecord[total];
+            int idx = 0;
+
+            foreach (var bucket in _buckets)
+            {
+                foreach (var record in bucket.GetRecords())
+                {
+                    if (idx >= all.Length) break;
+                    all[idx++] = record;
+                }
+            }
+
+            return new ArraySegment<NodeRecord>(all, 0, total);
+        }
     }
 
     public void MarkFailed(byte[] nodeId)

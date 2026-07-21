@@ -18,11 +18,13 @@ public sealed class UdpTransport : IDisposable
 
     public int LocalPort => ((IPEndPoint)_udp.Client.LocalEndPoint!).Port;
 
+    private const int OptimalBufferSize = 125_000;
+
     public UdpTransport(int port, ILogger logger)
     {
         _udp = new UdpClient(port);
-        _udp.Client.ReceiveBufferSize = 2 * 1024 * 1024;
-        _udp.Client.SendBufferSize = 2 * 1024 * 1024;
+        _udp.Client.ReceiveBufferSize = OptimalBufferSize;
+        _udp.Client.SendBufferSize = OptimalBufferSize;
         _logger = logger;
     }
 
@@ -35,9 +37,16 @@ public sealed class UdpTransport : IDisposable
                 try
                 {
                     var result = await _udp.ReceiveAsync(ct);
-                    var data = new byte[result.Buffer.Length];
-                    Buffer.BlockCopy(result.Buffer, 0, data, 0, result.Buffer.Length);
-                    await onMessage(result.RemoteEndPoint, data);
+                    var data = _pool.Rent(result.Buffer.Length);
+                    try
+                    {
+                        Buffer.BlockCopy(result.Buffer, 0, data, 0, result.Buffer.Length);
+                        await onMessage(result.RemoteEndPoint, data);
+                    }
+                    finally
+                    {
+                        _pool.Return(data);
+                    }
                 }
                 catch (ObjectDisposedException) { break; }
                 catch (OperationCanceledException) { break; }
