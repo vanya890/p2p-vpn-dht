@@ -12,6 +12,12 @@ public sealed record NodeRecord
 
     public required IPEndPoint Endpoint { get; init; }
 
+    /// <summary>
+    /// Peer's 64-byte P-256 public key (X||Y). Required by the handshake initiator
+    /// to derive the shared secret. Null until learned from a handshake/PEX exchange.
+    /// </summary>
+    public byte[]? PublicKey { get; init; }
+
     public DateTime LastSeen { get; init; } = DateTime.UtcNow;
 
     public DateTime LastResponded { get; init; } = DateTime.UtcNow;

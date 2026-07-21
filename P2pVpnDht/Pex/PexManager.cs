@@ -17,6 +17,13 @@ public sealed class PexManager
     private readonly HashSet<string> _knownPeerKeys = new();
     private readonly object _lock = new();
 
+    /// <summary>
+    /// Invoked for each newly discovered peer so the caller can add it to the
+    /// DHT routing table and trigger connection maintenance. Without this, PEX
+    /// would only log discoveries and never actually expand connectivity.
+    /// </summary>
+    public Action<NodeRecord>? OnPeerDiscovered { get; set; }
+
     public PexManager(byte[] nodeId, UdpTransport transport, ILogger logger)
     {
         _nodeId = nodeId;
@@ -26,7 +33,7 @@ public sealed class PexManager
 
     /// <summary>
     /// Обрабатывает входящее PEX-сообщение.
-    /// Формат: peerCount(2) + [nodeId(32) + ip(16) + port(2) + lastSeen(4)] * N
+    /// Формат: peerCount(2) + [nodeId(32) + ip(16) + port(2) + lastSeen(4) + pubKeyFlag(1) + pubKey(0|64)] * N
     /// </summary>
     public Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
     {
@@ -34,7 +41,7 @@ public sealed class PexManager
 
         var count = BinaryPrimitives.ReadUInt16BigEndian(payload);
         var offset = 2;
-        const int entrySize = 32 + 16 + 2 + 4;
+        const int entrySize = 32 + 16 + 2 + 4 + 1;
         var newPeers = 0;
 
         for (int i = 0; i < count && offset + entrySize <= payload.Length; i++)
@@ -52,6 +59,16 @@ public sealed class PexManager
             var lastSeen = BinaryPrimitives.ReadUInt32BigEndian(payload.AsSpan(offset, 4));
             offset += 4;
 
+            var hasPubKey = payload[offset] != 0;
+            offset += 1;
+            byte[]? pubKey = null;
+            if (hasPubKey)
+            {
+                if (offset + 64 > payload.Length) break;
+                pubKey = payload.AsSpan(offset, 64).ToArray();
+                offset += 64;
+            }
+
             var key = Convert.ToHexString(peerNodeId);
             lock (_lock)
             {
@@ -60,6 +77,14 @@ public sealed class PexManager
                     _knownPeerKeys.Add(key);
                     newPeers++;
                     _logger.LogDebug("PEX discovered peer: {Peer} @ {Endpoint}", key[..8], new IPEndPoint(ip, port));
+                    var record = new NodeRecord
+                    {
+                        NodeId = peerNodeId,
+                        Endpoint = new IPEndPoint(ip, port),
+                        LastSeen = DateTimeOffset.FromUnixTimeSeconds(lastSeen).UtcDateTime,
+                        PublicKey = pubKey
+                    };
+                    OnPeerDiscovered?.Invoke(record);
                 }
             }
         }
@@ -114,6 +139,12 @@ public sealed class PexManager
             }
             bw.Write((ushort)p.Endpoint.Port);
             bw.Write((uint)new DateTimeOffset(p.LastSeen).ToUnixTimeSeconds());
+
+            // Include the public key so peers can initiate handshakes.
+            var pubKey = p.PublicKey;
+            bw.Write((byte)(pubKey != null && pubKey.Length >= 64 ? 1 : 0));
+            if (pubKey != null && pubKey.Length >= 64)
+                bw.Write(pubKey, 0, 64);
         }
 
         return ms.ToArray();

@@ -100,7 +100,16 @@ class Program
             logger.LogError(ex, "UI Bridge failed");
         }
 
-        PersistentConfig.Save(config);
+        // Persist the actual node identity so it survives restarts.
+        if (string.IsNullOrEmpty(config.PrivateKeyHex))
+        {
+            config = config with { PrivateKeyHex = _node!.Keys.PrivateKeyHex };
+            PersistentConfig.Save(config);
+        }
+        else
+        {
+            PersistentConfig.Save(config);
+        }
 
         var guiForm = new Gui.MainForm($"http://127.0.0.1:{bridgePort}");
         guiForm.FormClosed += (_, _) => _cts.Cancel();

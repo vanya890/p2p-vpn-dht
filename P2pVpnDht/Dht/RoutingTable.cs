@@ -1,3 +1,4 @@
+using System.Net;
 using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Dht;
@@ -98,6 +99,34 @@ public sealed class RoutingTable
         var distance = Distance.Xor(_ownNodeId, nodeId);
         var bucketIndex = Distance.GetBucketIndex(distance);
         _buckets[bucketIndex].MarkFailed(nodeId);
+    }
+
+    /// <summary>
+    /// Removes any record stored with a zero (unknown) NodeId at the given
+    /// endpoint. Used when a peer later reveals its real NodeId so we don't keep
+    /// a stale placeholder that connection maintenance would skip.
+    /// </summary>
+    public void RemoveZeroIdAtEndpoint(IPEndPoint endpoint)
+    {
+        lock (_lock)
+        {
+            foreach (var bucket in _buckets)
+                bucket.RemoveZeroIdAtEndpoint(endpoint);
+        }
+    }
+
+    /// <summary>
+    /// Returns true if any record (real or zero NodeId) exists for the endpoint.
+    /// </summary>
+    public bool HasRecordAtEndpoint(IPEndPoint endpoint)
+    {
+        lock (_lock)
+        {
+            foreach (var bucket in _buckets)
+                if (bucket.HasRecordAtEndpoint(endpoint))
+                    return true;
+            return false;
+        }
     }
 
     public void PurgeStaleEntries()

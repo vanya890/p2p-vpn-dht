@@ -30,10 +30,7 @@ public static class PersistentConfig
             {
                 NetworkName = "default",
                 UdpPort = 9876,
-                BootstrapPeers = new List<string>
-                {
-                    "127.0.0.1:9876"
-                },
+                BootstrapPeers = new List<string>(),
                 Mtu = 1400,
                 DhtRefreshIntervalSec = 30,
                 PexIntervalSec = 15,

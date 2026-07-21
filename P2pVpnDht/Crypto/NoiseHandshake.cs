@@ -35,11 +35,14 @@ public sealed class NoiseHandshake
     public bool IsComplete => _completed;
 
     /// <summary>
-    /// Initiator: creates message = myPubKey(64)
+    /// Initiator: creates message = myPubKey(64). The responder's public key is
+    /// learned from the handshake response (see CompleteInitiator), so it is not
+    /// required up front.
     /// </summary>
-    public byte[] CreateInitiatorMessage(byte[] remotePublicKey64)
+    public byte[] CreateInitiatorMessage(byte[]? remotePublicKey64 = null)
     {
-        _peerPublicKeyBytes = remotePublicKey64;
+        if (remotePublicKey64 != null && remotePublicKey64.Length >= 64)
+            _peerPublicKeyBytes = remotePublicKey64;
         return LocalPublicKey;
     }
 

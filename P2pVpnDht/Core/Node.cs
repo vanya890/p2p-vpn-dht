@@ -92,7 +92,9 @@ public sealed class Node : IAsyncDisposable
         _logger = logger;
         _startedAt = DateTime.UtcNow;
 
-        _keys = KeyPair.Generate();
+        _keys = !string.IsNullOrEmpty(config.PrivateKeyHex)
+            ? KeyPair.FromPrivateKeyHex(config.PrivateKeyHex)
+            : KeyPair.Generate();
         _nodeId = SHA256.HashData(_keys.PublicKey);
         _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         _ipPool = new IpPool(config.NetworkName);
@@ -100,6 +102,11 @@ public sealed class Node : IAsyncDisposable
         _transport = new UdpTransport(config.UdpPort, logger);
         _dht = new KademliaEngine(_nodeId, _transport, config, logger);
         _pex = new PexManager(_nodeId, _transport, logger);
+        _pex.OnPeerDiscovered += record =>
+        {
+            if (record.NodeId.Any(b => b != 0))
+                _dht.AddOrUpdatePeer(record);
+        };
 
         VirtualIp = _ipPool.AssignIp(_nodeId);
         _contactStore.SetMyProfile(NodeIdHex, "User");
@@ -504,9 +511,21 @@ public sealed class Node : IAsyncDisposable
         var sharedSecret = handshake.GetSharedSecret();
         var session = CipherSession.FromSharedSecret(sharedSecret, false);
 
-        var remoteNodeId = handshake.LocalPublicKey;
+        // The initiator's public key is the first 64 bytes of the payload — this is
+        // the peer's identity, and SHA-256(publicKey) is its NodeId.
+        var remotePublicKey = payload.Length >= 64 ? payload[..64] : handshake.LocalPublicKey;
+        var remoteNodeId = SHA256.HashData(remotePublicKey);
         var key = Convert.ToHexString(remoteNodeId);
         var remoteKey = remote.ToString();
+
+        // Persist the peer's public key in the routing table so we can later
+        // initiate a handshake back to it (the initiator needs the public key).
+        var existing = _dht.FindNodeRecord(remoteNodeId);
+        if (existing != null)
+        {
+            var updated = existing with { PublicKey = remotePublicKey.ToArray() };
+            _dht.AddOrUpdatePeer(updated);
+        }
 
         lock (_connLock)
         {
@@ -519,7 +538,7 @@ public sealed class Node : IAsyncDisposable
         response.CopyTo(msg, 1);
         await _transport.SendAsync(remote, msg, _cts.Token);
 
-        _logger.LogInformation("Handshake completed with {Remote}", remote);
+        _logger.LogInformation("Handshake completed with {Remote} ({NodeId})", remote, key[..8]);
         Interlocked.Increment(ref _handshakeCount);
     }
 
@@ -531,10 +550,39 @@ public sealed class Node : IAsyncDisposable
         var session = CipherSession.FromSharedSecret(_pendingHandshake.GetSharedSecret(), true);
         var remoteKey = remote.ToString();
 
-        lock (_connLock)
+        // The responder's public key is the first 64 bytes of its message.
+        var responderPublicKey = payload.Length >= 64 ? payload[..64] : null;
+
+        // The pending handshake is keyed by the responder's endpoint. Resolve the
+        // peer's NodeId from the DHT so we can persist the public key and store
+        // the session under the correct NodeId key.
+        var peerKey = _pendingHandshakePeerKey;
+        if (peerKey != null)
         {
-            _cipherSessions[_pendingHandshakePeerKey!] = session;
-            _endpointToSession[remoteKey] = session;
+            var peerRecord = _dht.GetKnownPeers()
+                .FirstOrDefault(p => p.Endpoint.ToString() == peerKey);
+            var nodeId = peerRecord?.NodeId;
+
+            if (nodeId != null && responderPublicKey != null)
+            {
+                var existing = _dht.FindNodeRecord(nodeId);
+                if (existing != null)
+                {
+                    var updated = existing with { PublicKey = responderPublicKey.ToArray() };
+                    _dht.AddOrUpdatePeer(updated);
+                }
+            }
+
+            lock (_connLock)
+            {
+                if (nodeId != null)
+                {
+                    var nodeIdHex = Convert.ToHexString(nodeId);
+                    _cipherSessions[nodeIdHex] = session;
+                }
+                _cipherSessions[peerKey] = session;
+                _endpointToSession[remoteKey] = session;
+            }
         }
 
         _logger.LogInformation("Handshake response processed from {Remote}", remote);
@@ -546,12 +594,14 @@ public sealed class Node : IAsyncDisposable
     private NoiseHandshake? _pendingHandshake;
     private string? _pendingHandshakePeerKey;
 
-    public async Task InitiateHandshakeAsync(IPEndPoint remote, byte[] remotePublicKey, CancellationToken ct = default)
+    public async Task InitiateHandshakeAsync(IPEndPoint remote, byte[]? remotePublicKey = null, CancellationToken ct = default)
     {
         var handshake = new NoiseHandshake();
         var message = handshake.CreateInitiatorMessage(remotePublicKey);
 
-        var key = Convert.ToHexString(remotePublicKey);
+        // Key the pending handshake by the responder's endpoint so the response
+        // can be matched even before we know its NodeId/public key.
+        var key = remote.ToString();
         _pendingHandshake = handshake;
         _pendingHandshakePeerKey = key;
 
@@ -679,7 +729,15 @@ public sealed class Node : IAsyncDisposable
         {
             try
             {
-                var knownPeers = _dht.GetKnownPeers();
+                var knownPeers = _dht.GetKnownPeers().ToList();
+                // Include our own record (with public key) so peers can initiate
+                // handshakes back to us.
+                knownPeers.Add(new NodeRecord
+                {
+                    NodeId = _nodeId,
+                    Endpoint = new IPEndPoint(IPAddress.Loopback, _config.UdpPort),
+                    PublicKey = _keys.PublicKey
+                });
                 await _pex.BroadcastAsync(knownPeers, _cts.Token);
                 await Task.Delay(TimeSpan.FromSeconds(_config.PexIntervalSec), _cts.Token);
             }
@@ -733,29 +791,27 @@ public sealed class Node : IAsyncDisposable
 
         lock (_connLock)
         {
-            // Find connection with matching endpoint but wrong NodeId
+            // Find connection with matching endpoint but zero (unknown) NodeId
             var conn = _connections.Values.FirstOrDefault(c =>
                 c.Record.Endpoint.Equals(remote) && c.Record.NodeId.All(b => b == 0));
-            if (conn != null)
+            if (conn == null) return;
+
+            var oldKey = Convert.ToHexString(conn.Record.NodeId);
+            var newKey = Convert.ToHexString(dhtRecord.NodeId);
+
+            // Re-key the connection dictionary in place (no duplicate entries).
+            _connections.Remove(oldKey);
+            _cipherSessions.Remove(oldKey);
+            _endpointToSession.Remove(oldKey);
+
+            var updatedConn = new PeerConnection(dhtRecord, conn.VirtualIp)
             {
-                var newRecord = conn.Record.WithNodeId(dhtRecord.NodeId);
-                var oldKey = Convert.ToHexString(conn.Record.NodeId);
-                var newKey = Convert.ToHexString(dhtRecord.NodeId);
+                LastActivity = conn.LastActivity
+            };
+            _connections[newKey] = updatedConn;
+            _ipToNodeId[conn.VirtualIp] = newKey;
 
-                // Re-key the connection dictionary
-                _connections.Remove(oldKey);
-                _connections[newKey] = conn;
-                _cipherSessions.Remove(oldKey);
-                _endpointToSession.Remove(oldKey);
-
-                // Create a new PeerConnection with updated record
-                var updatedConn = new PeerConnection(newRecord, conn.VirtualIp);
-                updatedConn.LastActivity = conn.LastActivity;
-                _connections[newKey] = updatedConn;
-                _ipToNodeId[conn.VirtualIp] = newKey;
-
-                _logger.LogInformation("Updated connection NodeId: {Old} -> {New}", oldKey[..8], newKey[..8]);
-            }
+            _logger.LogInformation("Updated connection NodeId: {Old} -> {New}", oldKey[..8], newKey[..8]);
         }
     }
 
@@ -912,7 +968,10 @@ public sealed class Node : IAsyncDisposable
 
         try
         {
-            await InitiateHandshakeAsync(peer.Endpoint, peer.NodeId, _cts.Token);
+            // The responder's public key is learned from the handshake response,
+            // so we don't need it up front. If we already know it (via PEX), pass
+            // it along to speed up the first round trip.
+            await InitiateHandshakeAsync(peer.Endpoint, peer.PublicKey, _cts.Token);
             conn.HandshakeRetries = 0;
         }
         catch

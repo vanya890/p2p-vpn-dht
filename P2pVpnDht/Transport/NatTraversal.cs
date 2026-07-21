@@ -155,11 +155,15 @@ public sealed class StunClient : IDisposable
                 var family = result.Buffer[offset + 1];
                 if (family == 0x01) // IPv4
                 {
-                    var port = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[(offset + 2)..]);
-                    port ^= 0x2112; // XOR with magic cookie
+                    // XOR-MAPPED-ADDRESS: port and address are XORed with the
+                    // 32-bit STUN magic cookie (0x2112A442), per RFC 5389.
+                    var xport = BinaryPrimitives.ReadUInt16BigEndian(result.Buffer[(offset + 2)..]);
+                    var port = (ushort)(xport ^ Constants.StunMagicCookie);
                     var ip = new byte[4];
+                    // Magic cookie as big-endian bytes: 21 12 A4 42
+                    byte[] cookie = [0x21, 0x12, 0xA4, 0x42];
                     for (int i = 0; i < 4; i++)
-                        ip[i] = (byte)(result.Buffer[offset + 4 + i] ^ request[i + 4]);
+                        ip[i] = (byte)(result.Buffer[offset + 4 + i] ^ cookie[i]);
 
                     return new IPEndPoint(new IPAddress(ip), port);
                 }

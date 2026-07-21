@@ -82,12 +82,33 @@ public sealed class KademliaEngine
         var txid = payload[1..17];
         var senderNodeId = payload[17..49];
 
-        var record = new NodeRecord { NodeId = senderNodeId.ToArray(), Endpoint = remote };
+        var hasRealId = senderNodeId.Any(b => b != 0);
 
-        // Always update/add — DHT uses endpoint-based bucket, so same endpoint = same slot
-        if (record.NodeId.Any(b => b != 0))
+        if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
         {
-            _table.AddOrUpdate(record);
+            var isZero = senderNodeId.All(b => b == 0);
+            if (isZero || remote.ToString().Contains("192.168"))
+                Console.WriteLine($"[DHT {Convert.ToHexString(_nodeId)[..2]}] recv from {remote} type={msgType} sender={Convert.ToHexString(senderNodeId)} payload={Convert.ToHexString(payload)}");
+        }
+
+        if (hasRealId)
+        {
+            // A peer revealed its real NodeId. Reconcile across endpoints: the same
+            // peer may be reachable via loopback (127.0.0.1) and a LAN IP, and the
+            // source interface can differ between messages. Promote any existing
+            // zero-NodeId bootstrap record at this endpoint to the real NodeId, and
+            // drop stale zero-NodeId duplicates so connection maintenance sees the
+            // real identity.
+            _table.RemoveZeroIdAtEndpoint(remote);
+            _table.AddOrUpdate(new NodeRecord { NodeId = senderNodeId.ToArray(), Endpoint = remote });
+        }
+        else
+        {
+            // Zero NodeId (e.g. an early PING before identity is known). Only keep
+            // it if we don't already have a real-NodeId record for this endpoint —
+            // otherwise a later zero-NodeId message would overwrite the real one.
+            if (!_table.HasRecordAtEndpoint(remote))
+                _table.AddOrUpdate(new NodeRecord { NodeId = senderNodeId.ToArray(), Endpoint = remote });
         }
 
         switch (msgType)
@@ -114,6 +135,15 @@ public sealed class KademliaEngine
         {
             await SendFindNodeAsync(node.Endpoint, targetNodeId, ct);
         }
+    }
+
+    /// <summary>
+    /// Adds or updates a peer in the routing table (used by PEX discovery).
+    /// </summary>
+    public void AddOrUpdatePeer(NodeRecord record)
+    {
+        if (record.NodeId.Any(b => b != 0))
+            _table.AddOrUpdate(record);
     }
 
     public NodeRecord? FindNodeRecord(byte[] nodeId)

@@ -1,3 +1,4 @@
+using System.Net;
 using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Dht;
@@ -20,7 +21,13 @@ public sealed class KBucket
     {
         lock (_lock)
         {
-            var existing = FindCore(record.NodeId);
+            // Match by NodeId OR endpoint so a later PONG/PING that carries the
+            // real NodeId (or a different source interface) updates the same slot
+            // instead of creating a duplicate. Without this, a bootstrap record
+            // stored with a zero NodeId would never be promoted to the real one,
+            // and the connection-maintenance loop would skip it forever.
+            var existing = FindCore(record.NodeId)
+                ?? FindByEndpoint(record.Endpoint);
             if (existing != null)
             {
                 _records.Remove(existing);
@@ -47,6 +54,35 @@ public sealed class KBucket
 
             return false;
         }
+    }
+
+    private NodeRecord? FindByEndpoint(IPEndPoint endpoint)
+    {
+        foreach (var r in _records)
+            if (r.Endpoint.Address.Equals(endpoint.Address) && r.Endpoint.Port == endpoint.Port)
+                return r;
+        return null;
+    }
+
+    public void RemoveZeroIdAtEndpoint(IPEndPoint endpoint)
+    {
+        lock (_lock)
+        {
+            var match = _records.FirstOrDefault(r =>
+                r.Endpoint.Address.Equals(endpoint.Address) && r.Endpoint.Port == endpoint.Port && r.NodeId.All(b => b == 0));
+            if (match != null)
+            {
+                if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
+                    Console.WriteLine($"[KB] RemoveZeroIdAtEndpoint removed {Convert.ToHexString(match.NodeId)[..8]}@{match.Endpoint}");
+                _records.Remove(match);
+            }
+        }
+    }
+
+    public bool HasRecordAtEndpoint(IPEndPoint endpoint)
+    {
+        lock (_lock)
+            return _records.Any(r => r.Endpoint.Equals(endpoint));
     }
 
     public NodeRecord? Find(byte[] nodeId)

@@ -10,7 +10,40 @@ public sealed record KeyPair
     public static KeyPair Generate()
     {
         var ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
-        var priv = ecdh.ExportPkcs8PrivateKey();
+        var p = ecdh.ExportParameters(true);
+        var priv = p.D!;
+        var pub = new byte[64];
+        p.Q.X!.CopyTo(pub, 0);
+        p.Q.Y!.CopyTo(pub, 32);
+
+        return new KeyPair
+        {
+            PublicKey = pub,
+            PrivateKey = priv.ToArray()
+        };
+    }
+
+    public static KeyPair FromPrivateKeyHex(string hex)
+    {
+        var bytes = Convert.FromHexString(hex);
+        return FromPrivateKey(bytes);
+    }
+
+    /// <summary>
+    /// Reconstructs a KeyPair from a raw 32-byte P-256 private key by performing
+    /// the actual EC scalar multiplication to recover the public point. This is
+    /// required so that a persisted identity keeps the same public key (and thus
+    /// the same NodeId) across restarts — otherwise handshakes with known peers fail.
+    /// </summary>
+    public static KeyPair FromPrivateKey(byte[] privateKey32)
+    {
+        var parameters = new ECParameters
+        {
+            Curve = ECCurve.NamedCurves.nistP256,
+            D = privateKey32
+        };
+
+        using var ecdh = ECDiffieHellman.Create(parameters);
         var p = ecdh.ExportParameters(false);
         var pub = new byte[64];
         p.Q.X!.CopyTo(pub, 0);
@@ -19,17 +52,7 @@ public sealed record KeyPair
         return new KeyPair
         {
             PublicKey = pub,
-            PrivateKey = SHA256.HashData(priv)
-        };
-    }
-
-    public static KeyPair FromPrivateKeyHex(string hex)
-    {
-        var bytes = Convert.FromHexString(hex);
-        return new KeyPair
-        {
-            PrivateKey = bytes,
-            PublicKey = SHA256.HashData(bytes)
+            PrivateKey = privateKey32.ToArray()
         };
     }
 

@@ -8,7 +8,7 @@ public sealed record Config
     /// <summary>Имя VPN-сети (общее для всех пиров одной сети).</summary>
     public required string NetworkName { get; init; }
 
-    /// <summary>Ed25519 private key в hex (64 байта = 128 hex chars). Если null — генерируется новый.</summary>
+    /// <summary>P-256 (nistP256) private scalar в hex (32 байта = 64 hex chars). Если null — генерируется новый.</summary>
     public string? PrivateKeyHex { get; init; }
 
     /// <summary>UDP порт для listening (по умолчанию 9876).</summary>
