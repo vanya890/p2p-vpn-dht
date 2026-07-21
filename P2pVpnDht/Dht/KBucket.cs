@@ -1,4 +1,5 @@
 using System.Net;
+using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 
 namespace P2pVpnDht.Dht;
@@ -11,11 +12,16 @@ public sealed class KBucket
     private readonly int _k;
     private readonly LinkedList<NodeRecord> _records = new();
     private readonly object _lock = new();
+    private readonly ILogger _logger;
 
     public DateTime CreatedAt { get; } = DateTime.UtcNow;
     public DateTime LastRefreshed { get; private set; } = DateTime.UtcNow;
 
-    public KBucket(int k = Constants.DhtKBucketSize) => _k = k;
+    public KBucket(int k = Constants.DhtKBucketSize, ILogger? logger = null)
+    {
+        _k = k;
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
 
     public bool AddOrUpdate(NodeRecord record)
     {
