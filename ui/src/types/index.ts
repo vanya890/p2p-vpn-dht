@@ -9,8 +9,6 @@ export interface Peer {
   port?: number;
   status: PeerStatus;
   latency?: number;
-  jitter?: number;
-  packetLoss?: number;
   os?: string;
   lastSeen?: Date;
   isOwner?: boolean;
@@ -40,17 +38,6 @@ export interface DHTNode {
   lastSeen: Date;
 }
 
-export interface DHTDetail {
-  nodeId: string;
-  virtualIp: string;
-  network: string;
-  peerCount: number;
-  dhtCount: number;
-  uptime: number;
-  bytesSent: number;
-  bytesReceived: number;
-}
-
 export interface TunnelStats {
   bytesSent: number;
   bytesReceived: number;
@@ -61,7 +48,6 @@ export interface TunnelStats {
 
 export interface AppSettings {
   username: string;
-  avatarColor: string;
   autoConnect: boolean;
   startWithWindows: boolean;
   minimizeToTray: boolean;
@@ -80,45 +66,4 @@ export interface LogEntry {
   level: 'debug' | 'info' | 'warn' | 'error';
   message: string;
   source?: string;
-}
-
-export interface Channel {
-  id: string;
-  name: string;
-  network: string;
-  description?: string;
-  createdAt: Date;
-  isDefault?: boolean;
-}
-
-export interface ChannelMessage {
-  id: string;
-  channel: string;
-  sender: string;
-  senderName: string;
-  text: string;
-  timestamp: Date;
-  isDM?: boolean;
-}
-
-export interface DMConversation {
-  peerId: string;
-  peerName: string;
-  virtualIp: string;
-  lastMessage: string;
-  lastTimestamp: Date;
-  unreadCount: number;
-}
-
-export interface Friend {
-  peerId: string;
-  peerName: string;
-  virtualIp: string;
-  addedAt: Date;
-}
-
-export interface DMSession {
-  partnerId: string;
-  partnerName: string;
-  messages: ChannelMessage[];
 }
