@@ -21,7 +21,7 @@
 
         <!-- Header -->
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,16">
-            <materialDesign:PackIcon Kind="Network" Width="32" Height="32" Margin="0,0,12,0"/>
+            <TextBlock Text="🕸️" FontSize="32" Margin="0,0,12,0"/>
             <TextBlock Text="P2P VPN DHT" FontSize="24" FontWeight="Bold" VerticalAlignment="Center"/>
             <TextBlock Text=" — децентрализованная VPN без серверов" FontSize="14" VerticalAlignment="Center" Margin="12,0,0,0" Opacity="0.7"/>
         </StackPanel>
@@ -42,12 +42,12 @@
 
                 <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,8">
                     <TextBlock Text="Имя сети" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                    <TextBox x:Name="NetworkNameBox" Text="mynetwork" materialDesign:HintAssist.Hint="Введите имя сети"/>
+                    <TextBox x:Name="NetworkNameBox" Text="mynetwork"/>
                 </StackPanel>
 
                 <StackPanel Grid.Row="0" Grid.Column="1" Margin="0,0,16,8">
                     <TextBlock Text="Bootstrap пир (опционально)" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                    <TextBox x:Name="BootstrapBox" Width="200" materialDesign:HintAssist.Hint="ip:port"/>
+                    <TextBox x:Name="BootstrapBox" Width="200"/>
                 </StackPanel>
 
                 <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,16,8" VerticalAlignment="Bottom">

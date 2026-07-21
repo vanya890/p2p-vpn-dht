@@ -18,13 +18,13 @@
             <GroupBox Header="Сеть" Margin="0,0,0,12">
                 <StackPanel Margin="8">
                     <TextBlock Text="UDP порт" FontWeight="SemiBold" Margin="0,0,0,4"/>
-                    <TextBox x:Name="PortBox" Text="9876" materialDesign:HintAssist.Hint="Порт для UDP"/>
+                    <TextBox x:Name="PortBox" Text="9876"/>
 
                     <TextBlock Text="MTU" FontWeight="SemiBold" Margin="0,12,0,4"/>
-                    <TextBox x:Name="MtuBox" Text="1400" materialDesign:HintAssist.Hint="MTU виртуального адаптера"/>
+                    <TextBox x:Name="MtuBox" Text="1400"/>
 
                     <TextBlock Text="Макс. пиров" FontWeight="SemiBold" Margin="0,12,0,4"/>
-                    <TextBox x:Name="MaxPeersBox" Text="200" materialDesign:HintAssist.Hint="Максимальное количество пиров"/>
+                    <TextBox x:Name="MaxPeersBox" Text="200"/>
                 </StackPanel>
             </GroupBox>
 
