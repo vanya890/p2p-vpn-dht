@@ -255,7 +255,7 @@ function ChatArea({ channelName, memberCount, messages, onSendMessage, onFileSha
                 className="w-10 h-10 rounded-full flex items-center justify-center text-white text-sm font-bold flex-shrink-0 mt-0.5"
                 style={{ backgroundColor: color }}
               >
-                {getInitial(msg.senderName)}
+                {getInitial(msg.senderName ?? msg.sender ?? 'Unknown')}
               </div>
               <div className="min-w-0 flex-1">
                 <div className="flex items-baseline gap-2">
