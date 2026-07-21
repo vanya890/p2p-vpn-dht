@@ -43,10 +43,16 @@ public sealed class ActionHandlers
             try
             {
                 var parts = address.Split(':');
-                if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                if (parts.Length == 2 && 
+                    IPAddress.TryParse(parts[0], out var ipAddress) && 
+                    int.TryParse(parts[1], out var port))
                 {
-                    var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
+                    var ep = new IPEndPoint(ipAddress, port);
                     await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                }
+                else
+                {
+                    _logger.LogWarning("Invalid endpoint format: {Endpoint}", address);
                 }
             }
             catch (Exception ex)
@@ -280,10 +286,16 @@ public sealed class ActionHandlers
                 {
                     _node.NetworkStore.Add(parsed.Value.Network);
                     var parts = parsed.Value.Endpoint.Split(':');
-                    if (parts.Length == 2 && int.TryParse(parts[1], out var port))
+                    if (parts.Length == 2 && 
+                        IPAddress.TryParse(parts[0], out var ipAddress) && 
+                        int.TryParse(parts[1], out var port))
                     {
-                        var ep = new IPEndPoint(IPAddress.Parse(parts[0]), port);
+                        var ep = new IPEndPoint(ipAddress, port);
                         await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Invalid endpoint format: {Endpoint}", parsed.Value.Endpoint);
                     }
                 }
                 catch (Exception ex) { _logger.LogError(ex, "Import invite error"); }
@@ -321,11 +333,17 @@ public sealed class ActionHandlers
                 {
                     if (network != null) _node.NetworkStore.Add(network);
                     var epParts = endpoint.Split(':');
-                    if (epParts.Length == 2 && int.TryParse(epParts[1], out var port))
+                    if (epParts.Length == 2 && 
+                        IPAddress.TryParse(epParts[0], out var ipAddress) && 
+                        int.TryParse(epParts[1], out var port))
                     {
-                        var ep = new IPEndPoint(IPAddress.Parse(epParts[0]), port);
+                        var ep = new IPEndPoint(ipAddress, port);
                         _logger.LogInformation("Connecting to invite endpoint: {Endpoint}", ep);
                         await _node.Dht.BootstrapAsync(ep, CancellationToken.None);
+                    }
+                    else
+                    {
+                        _logger.LogWarning("Invalid endpoint format: {Endpoint}", endpoint);
                     }
                 }
                 catch (Exception ex) { _logger.LogError(ex, "Import code error"); }

@@ -219,6 +219,12 @@ public sealed class FileShareService
 
         var chunkIndex = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
         var chunkData = data.AsSpan(5);
+        
+        if (chunkData.Length == 0)
+        {
+            _logger.LogDebug("Received chunk {Index} with no data from {Ip}", chunkIndex, senderIp);
+            return;
+        }
 
         IncomingTransfer? transfer = null;
         bool shouldFinalize = false;
@@ -260,6 +266,18 @@ public sealed class FileShareService
     {
         if (data.Length < 5) return;
         var chunkCount = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(1));
+        
+        if (chunkCount <= 0)
+        {
+            _logger.LogDebug("Received Done packet with invalid chunk count {Count} from {Ip}", chunkCount, senderIp);
+            return;
+        }
+        
+        if (chunkCount <= 0)
+        {
+            _logger.LogDebug("Received Done packet with invalid chunk count {Count} from {Ip}", chunkCount, senderIp);
+            return;
+        }
 
         IncomingTransfer? transfer = null;
         bool shouldFinalize = false;
