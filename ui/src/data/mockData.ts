@@ -37,6 +37,7 @@ export const MOCK_STATS: TunnelStats = { bytesSent: 104857600, bytesReceived: 52
 
 export const DEFAULT_SETTINGS: AppSettings = {
   username: 'USER-' + generateId().slice(0, 6),
+  avatarColor: '#5865f2',
   autoConnect: true, startWithWindows: true, minimizeToTray: true, showNotifications: true,
   encryption: 'AES-256', dhtPort: 6881, vpnPort: 27015,
   dhtBootstrapNodes: DHT_BOOTSTRAP, tapAdapterName: 'p2pvpn-tap0', logLevel: 'info',

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { X, Settings, User, Wifi, MessageSquare, FolderOpen, Shield, MapPin } from 'lucide-react';
+import { Modal, Toggle as DesignSystemToggle } from '../design-system';
 import type { AppSettings } from '../types';
 
 const AVATAR_COLORS = ['#5865f2', '#eb459e', '#fee75c', '#57f287', '#ed4245', '#f47b67', '#e9a040', '#9b59b6'];
@@ -28,8 +29,8 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={onClose}>
-      <div className="w-[540px] max-h-[80vh] bg-[#313338] rounded-lg shadow-2xl overflow-hidden flex" onClick={e => e.stopPropagation()}>
+    <Modal title="Settings" onClose={onClose}>
+      <div className="w-[540px] max-h-[80vh] bg-[#313338] rounded-xl overflow-hidden flex">
         {/* Sidebar */}
         <div className="w-[180px] bg-[#2b2d31] flex flex-col pt-6 px-2">
           <div className="text-[11px] font-bold uppercase text-gray-500 px-2 mb-1 tracking-wide">User Settings</div>
@@ -114,9 +115,9 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
             <section>
               <div className="text-[11px] font-bold uppercase text-gray-500 mb-3 tracking-wide">Preferences</div>
               <div className="space-y-2">
-                <Toggle label="Auto-connect on startup" icon={<MapPin size={13} />} value={local.autoConnect} onChange={v => upd('autoConnect', v)} />
-                <Toggle label="Show notifications" icon={<MessageSquare size={13} />} value={local.showNotifications} onChange={v => upd('showNotifications', v)} />
-                <Toggle label="Minimize to tray" icon={<FolderOpen size={13} />} value={local.minimizeToTray} onChange={v => upd('minimizeToTray', v)} />
+                <SettingsToggle label="Auto-connect on startup" icon={<MapPin size={13} />} value={local.autoConnect} onChange={v => upd('autoConnect', v)} />
+                <SettingsToggle label="Show notifications" icon={<MessageSquare size={13} />} value={local.showNotifications} onChange={v => upd('showNotifications', v)} />
+                <SettingsToggle label="Minimize to tray" icon={<FolderOpen size={13} />} value={local.minimizeToTray} onChange={v => upd('minimizeToTray', v)} />
               </div>
             </section>
           </div>
@@ -128,7 +129,7 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
           </div>
         </div>
       </div>
-    </div>
+    </Modal>
   );
 }
 
@@ -141,13 +142,16 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Toggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
+function SettingsToggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
   return (
     <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
-      <div className="flex items-center gap-2 text-sm text-gray-300">{icon}{label}</div>
-      <button onClick={() => onChange(!value)} className={`w-10 h-5 rounded-full transition-colors relative ${value ? 'bg-[#23a55a]' : 'bg-[#80848e]'}`}>
-        <span className={`absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform ${value ? 'translate-x-5' : 'translate-x-0.5'}`} />
-      </button>
+      <div className="flex items-center gap-2 text-sm text-gray-300">
+        {icon}
+        <span>{label}</span>
+      </div>
+      <DesignSystemToggle label={label} onChange={onChange}>
+        {value ? 'On' : 'Off'}
+      </DesignSystemToggle>
     </div>
   );
 }

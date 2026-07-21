@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { ChevronDown, ChevronRight, Activity, Globe, Server, Users, Timer, ArrowUp, ArrowDown } from 'lucide-react';
+import { Spinner } from '../design-system';
 import type { Peer, DHTDetail, Friend } from '../types';
 import ContextMenu, { buildMemberMenu } from './ContextMenu';
 
@@ -112,7 +113,7 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
   );
 
   return (
-    <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto">
+    <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto" role="region" aria-label="Members list">
       {/* Friends toggle */}
       <div className="px-4 pt-4 pb-1 flex items-center justify-between">
         <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
@@ -126,7 +127,14 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
         </button>
       </div>
 
-      {displayOnline.map(renderMember)}
+      {peers.length === 0 ? (
+        <div className="flex items-center justify-center h-48">
+          <div className="flex flex-col items-center gap-2">
+            <Spinner size="sm" />
+            <span className="text-[10px] text-gray-500">Loading members...</span>
+          </div>
+        </div>
+      ) : displayOnline.map(renderMember)}
 
       {displayOffline.length > 0 && (
         <>

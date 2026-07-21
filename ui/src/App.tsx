@@ -9,11 +9,13 @@ import InviteModal from './components/InviteModal';
 import NetworkModal from './components/NetworkModal';
 import ActivityFeed, { type ActivityEntry } from './components/ActivityFeed';
 import FileTransferBar, { type TransferInfo } from './components/FileTransferBar';
+import ToastContainer, { useToast } from './hooks/useToast';
 import type { Channel, ChannelMessage, DMConversation } from './types';
 
 const DEFAULT_CHANNEL = 'general';
 
 export default function App() {
+  const { toasts, addToast } = useToast();
   const backend = useBackend();
   const [selectedNetwork, setSelectedNetwork] = useState('');
   const [selectedChannel, setSelectedChannel] = useState(DEFAULT_CHANNEL);
@@ -203,7 +205,8 @@ export default function App() {
     backend.generateInvite();
     setShowInvite(true);
     addActivity('channel_created', `Network "${name}" created`);
-  }, [backend, addActivity]);
+    addToast(`Created network "${name}"`, 'success');
+  }, [backend, addActivity, addToast]);
 
   const handleJoinNetwork = useCallback((code: string) => {
     if (backend.connected) {
@@ -216,7 +219,8 @@ export default function App() {
   const handleInvite = useCallback(() => {
     if (backend.connected) backend.generateInvite();
     setShowInvite(true);
-  }, [backend]);
+    addToast('Invite code generated', 'info');
+  }, [backend, addToast]);
 
   const currentMessages = selectedDM
     ? dmMessages[selectedDM] || []
@@ -226,118 +230,87 @@ export default function App() {
   const avatarColor = backend.settings?.avatarColor || '#5865f2';
 
   return (
-<<<<<<< HEAD
-    <div className="h-screen flex overflow-hidden bg-[#313338]">
+    <div className="h-screen flex overflow-hidden bg-[#313338] flex-col md:flex-row">
       {/* Server sidebar */}
-      <ServerSidebar
-        networks={networks}
-        selected={selectedNetwork}
-        onSelect={handleSelectNetwork}
-        onCreate={() => setShowCreateModal(true)}
-        onJoin={() => setShowJoinModal(true)}
-      />
-
-      {/* Channel sidebar */}
-      <ChannelSidebar
-        networkName={currentNetwork}
-        channels={localChannels}
-        selectedChannel={selectedChannel}
-        onSelectChannel={handleSelectChannel}
-        onCreateChannel={handleCreateChannel}
-        onDeleteChannel={handleDeleteChannel}
-        dmConversations={backend.dmConversations}
-        onSelectDM={handleSelectDM}
-        selectedDM={selectedDM}
-        onOpenSettings={() => setShowSettings(true)}
-        username={username}
-        avatarColor={avatarColor}
-        unreadCounts={backend.unreadCounts}
-        inviteCode={backend.inviteCode}
-        onShowInvite={handleInvite}
-      />
-
-      {/* Chat area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        <ChatArea
-          channelName={selectedDM ? dmPartnerName : selectedChannel}
-          memberCount={peers.length + 1}
-          messages={currentMessages}
-          onSendMessage={handleSendMessage}
-          onFileShare={handleFileShare}
-          onTyping={handleTyping}
-          onInvite={!selectedDM ? handleInvite : undefined}
-          isDM={!!selectedDM}
-          dmPartner={dmPartnerName}
-          typingUsers={backend.typingUsers.filter(u => u !== username)}
-          username={username}
-          scrollPositions={scrollPositions}
-          scrollKey={selectedDM || selectedChannel}
+      <div className="md:w-[72px] flex-shrink-0 border-r border-[#1f2023]">
+        <ServerSidebar
+          networks={networks}
+          selected={selectedNetwork}
+          onSelect={handleSelectNetwork}
+          onCreate={() => setShowCreateModal(true)}
+          onJoin={() => setShowJoinModal(true)}
         />
-        <FileTransferBar transfers={backend.transfers} />
-=======
-    <div className="h-screen flex flex-col bg-[#131826] overflow-hidden">
-      <Titlebar settings={settings} onOpenSettings={() => setSettingsOpen(true)} connectionCount={totalConnected} />
-      <div className="flex flex-1 min-h-0">
-        <Sidebar networks={networks} selectedId={selectedNetworkId} onSelect={setSelectedNetworkId} onCreateNetwork={() => setIsCreatingNetwork(true)} onJoinNetwork={() => setIsJoiningNetwork(true)} />
-        <main className="flex-1 flex flex-col min-w-0">
-          {selectedNetwork ? (
-            <>
-              <NetworkHeader network={selectedNetwork} stats={stats} onLeave={() => leaveNetwork(selectedNetworkId)} />
-              <div className="flex items-center gap-1 px-6 pt-3 border-b border-white/5 bg-[#161b28] flex-shrink-0">
-                <TabButton icon={<LayoutGrid size={12} />} label="Members" count={selectedNetwork.peers.length + 1} active={tab === 'peers'} onClick={() => setTab('peers')} />
-                <TabButton icon={<Activity size={12} />} label="DHT Nodes" count={MOCK_DHT_NODES.length} active={tab === 'dht'} onClick={() => setTab('dht')} />
-              </div>
-              <div className="flex-1 overflow-auto bg-[#161b28]">
-                {tab === 'peers' && <PeerTable peers={selectedNetwork.peers} myVirtualIp={selectedNetwork.myVirtualIp} onToggle={p => togglePeerConnection(selectedNetworkId, p)} onDelete={p => deletePeer(selectedNetworkId, p)} />}
-                {tab === 'dht' && <div className="p-4"><DHTPanel nodes={MOCK_DHT_NODES} /></div>}
-              </div>
-              <div className="flex-shrink-0 border-t border-white/5">
-                <button onClick={() => setLogExpanded(v => !v)} className="w-full flex items-center gap-2 px-4 py-2 bg-[#111520] hover:bg-[#13182a] transition-colors text-left">
-                  {logExpanded ? <ChevronDown size={11} className="text-gray-500" /> : <ChevronRight size={11} className="text-gray-500" />}
-                  <span className="text-[10px] uppercase tracking-widest text-gray-500 font-semibold">System Log</span>
-                  <span className="text-[10px] bg-white/5 text-gray-500 px-1.5 py-0.5 rounded">{logs.length}</span>
-                </button>
-                {logExpanded && <LogPanel logs={[...logs].reverse()} onClear={() => addLog('info', 'Log cleared', 'UI')} />}
-              </div>
-              <StatsBar stats={stats} />
-            </>
-          ) : (
-            <div className="flex-1 flex flex-col items-center justify-center gap-6 text-center px-8">
-              <div className="w-16 h-16 rounded-2xl bg-blue-500/10 flex items-center justify-center"><LayoutGrid size={28} className="text-blue-400" /></div>
-              <div><h3 className="text-xl font-semibold text-white mb-2">No network selected</h3><p className="text-gray-500 text-sm max-w-sm">Create or join a network via DHT peer discovery.</p></div>
-              <div className="flex gap-3">
-                <button onClick={() => setIsCreatingNetwork(true)} className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-sm font-medium transition-colors">Create Network</button>
-                <button onClick={() => setIsJoiningNetwork(true)} className="px-5 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-gray-300 text-sm font-medium transition-colors border border-white/10">Join Network</button>
-              </div>
-            </div>
-          )}
-        </main>
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2
       </div>
 
-      {/* Members panel */}
-      <MembersPanel
-        peers={peers}
-        myName={username}
-        myNodeId={backend.status?.nodeId || ''}
-        myVirtualIp={backend.status?.virtualIp || ''}
-        dhtDetail={backend.dhtDetail}
-        friends={backend.friends}
-        onPing={backend.pingPeer}
-        onSendDm={(peerId) => {
-          const peer = peers.find(p => p.id === peerId);
-          if (peer) handleSelectDM(peer.virtualIp, peer.name);
-        }}
-        onSendFile={(peerId) => {
-          if (backend.connected) {
-            const peer = peers.find(p => p.id === peerId);
-            if (peer) backend.sendFile(peer.virtualIp, '');
-          }
-        }}
-        onAddFriend={backend.addFriend}
-        onRemoveFriend={backend.removeFriend}
-        onRefreshDHT={backend.getDHTDetail}
-      />
+      {/* Main content area */}
+      <div className="flex-1 flex flex-col md:flex-row overflow-hidden">
+        {/* Channel sidebar */}
+        <div className="w-60 md:w-64 flex-shrink-0 border-r border-[#1f2023]">
+          <ChannelSidebar
+            networkName={currentNetwork}
+            channels={localChannels}
+            selectedChannel={selectedChannel}
+            onSelectChannel={handleSelectChannel}
+            onCreateChannel={handleCreateChannel}
+            onDeleteChannel={handleDeleteChannel}
+            dmConversations={backend.dmConversations}
+            onSelectDM={handleSelectDM}
+            selectedDM={selectedDM}
+            onOpenSettings={() => setShowSettings(true)}
+            username={username}
+            avatarColor={avatarColor}
+            unreadCounts={backend.unreadCounts}
+            inviteCode={backend.inviteCode}
+            onShowInvite={handleInvite}
+          />
+        </div>
+
+        {/* Chat area */}
+        <div className="flex-1 flex flex-col min-w-0 bg-[#313338]">
+          <ChatArea
+            channelName={selectedDM ? dmPartnerName : selectedChannel}
+            memberCount={peers.length + 1}
+            messages={currentMessages}
+            onSendMessage={handleSendMessage}
+            onFileShare={handleFileShare}
+            onTyping={handleTyping}
+            onInvite={!selectedDM ? handleInvite : undefined}
+            isDM={!!selectedDM}
+            dmPartner={dmPartnerName}
+            typingUsers={backend.typingUsers.filter(u => u !== username)}
+            username={username}
+            scrollPositions={scrollPositions}
+            scrollKey={selectedDM || selectedChannel}
+          />
+          <FileTransferBar transfers={backend.transfers} />
+        </div>
+
+        {/* Members panel */}
+        <div className="w-60 md:w-64 flex-shrink-0 border-l border-[#1f2023]">
+          <MembersPanel
+            peers={peers}
+            myName={username}
+            myNodeId={backend.status?.nodeId || ''}
+            myVirtualIp={backend.status?.virtualIp || ''}
+            dhtDetail={backend.dhtDetail}
+            friends={backend.friends}
+            onPing={backend.pingPeer}
+            onSendDm={(peerId) => {
+              const peer = peers.find(p => p.id === peerId);
+              if (peer) handleSelectDM(peer.virtualIp, peer.name);
+            }}
+            onSendFile={(peerId) => {
+              if (backend.connected) {
+                const peer = peers.find(p => p.id === peerId);
+                if (peer) backend.sendFile(peer.virtualIp, '');
+              }
+            }}
+            onAddFriend={backend.addFriend}
+            onRemoveFriend={backend.removeFriend}
+            onRefreshDHT={backend.getDHTDetail}
+          />
+        </div>
+      </div>
 
       {/* Activity Feed */}
       <ActivityFeed entries={activityFeed} />
@@ -382,18 +355,7 @@ export default function App() {
         <NetworkModal mode="join" onClose={() => setShowJoinModal(false)}
           onCreate={() => {}} onJoin={(code) => handleJoinNetwork(code)} />
       )}
+      <ToastContainer toasts={toasts} />
     </div>
   );
 }
-<<<<<<< HEAD
-=======
-
-function TabButton({ icon, label, count, active, onClick }: { icon: React.ReactNode; label: string; count: number; active: boolean; onClick: () => void }) {
-  return (
-    <button onClick={onClick} className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium border-b-2 transition-colors ${active ? 'border-blue-500 text-white' : 'border-transparent text-gray-500 hover:text-gray-300'}`}>
-      {icon}{label}
-      <span className={`px-1.5 py-0.5 rounded-full text-[10px] ${active ? 'bg-blue-500/20 text-blue-300' : 'bg-white/5 text-gray-500'}`}>{count}</span>
-    </button>
-  );
-}
->>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2

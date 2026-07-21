@@ -188,6 +188,7 @@ export default function ChannelSidebar({
         </div>
 
         {/* Create channel */}
+      <div className="relative">
         {creating ? (
           <div className="mt-2 px-1">
             <input
@@ -200,18 +201,21 @@ export default function ChannelSidebar({
               }}
               onBlur={() => { if (!newName.trim()) setCreating(false); }}
               placeholder="channel-name"
-              className="w-full px-2 py-1.5 rounded bg-[#1e1f22] border border-[#5865f2] text-sm text-white placeholder-gray-600 outline-none"
+              className="w-full px-2 py-1.5 rounded bg-[#1e1f22] border border-[#5865f2] text-sm text-white placeholder-gray-600 outline-none focus:ring-2 focus:ring-[#5865f2]/20"
+              aria-label="New channel name"
             />
           </div>
         ) : (
           <button
             onClick={() => setCreating(true)}
             className="w-full flex items-center gap-1.5 px-2 py-1.5 rounded text-gray-400 hover:bg-[#35373c] hover:text-gray-200 transition-colors mt-1"
+            aria-label="Create new channel"
           >
             <Plus size={16} className="text-gray-500" />
             <span className="text-[15px]">Create Channel</span>
           </button>
         )}
+      </div>
       </div>
 
       {/* User bar at bottom */}
