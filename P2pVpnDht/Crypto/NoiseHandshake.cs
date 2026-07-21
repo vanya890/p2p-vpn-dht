@@ -41,8 +41,12 @@ public sealed class NoiseHandshake
     /// </summary>
     public byte[] CreateInitiatorMessage(byte[]? remotePublicKey64 = null)
     {
-        if (remotePublicKey64 != null && remotePublicKey64.Length >= 64)
+        if (remotePublicKey64 != null)
+        {
+            if (remotePublicKey64.Length != 64)
+                throw new ArgumentException("Public key must be exactly 64 bytes (X||Y)");
             _peerPublicKeyBytes = remotePublicKey64;
+        }
         return LocalPublicKey;
     }
 

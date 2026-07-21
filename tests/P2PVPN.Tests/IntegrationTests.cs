@@ -13,6 +13,8 @@ namespace P2pVpnDht.Tests;
 
 public class IntegrationTests
 {
+    private static readonly Random _random = new Random();
+
     private static ILoggerFactory CreateLoggerFactory()
     {
         return LoggerFactory.Create(builder =>
@@ -35,7 +37,7 @@ public class IntegrationTests
     public async Task DIAG_ConnectionFlow()
     {
         var factory = CreateDebugLoggerFactory();
-        var port = 19600 + Random.Shared.Next(100);
+        var port = 19600 + _random.Next(100);
         var config1 = new Config { NetworkName = "diag", UdpPort = port, EnableChat = false, EnableFileSharing = false, EnableNatTraversal = false };
         var config2 = new Config { NetworkName = "diag", UdpPort = 0, BootstrapPeers = new List<string> { $"127.0.0.1:{port}" }, EnableChat = false, EnableFileSharing = false, EnableNatTraversal = false };
 
@@ -54,13 +56,17 @@ public class IntegrationTests
             {
                 Console.WriteLine($"  node2 bootstrap target was 127.0.0.1:{port}");
                 foreach (var p in node2.Dht.GetKnownPeers())
-                    Console.WriteLine($"  node2 dht peer: nodeId={(Convert.ToHexString(p.NodeId)[..8])} zero={p.NodeId.All(b => b == 0)} endpoint={p.Endpoint}");
+                    Console.WriteLine($"  node2 dht peer: nodeId={(Convert.ToHexString(p.NodeId)[..8])} zero={p.NodeId.All(b => b == 0)} endpoint={p.Endpoint} pubKey={p.PublicKey?.Length ?? 0}");
                 Console.WriteLine($"  node2 connections: {node2.PeerCount}");
                 foreach (var kv in node2.Connections)
                     Console.WriteLine($"  node2 conn: {Convert.ToHexString(kv.Value.Record.NodeId)[..8]} endpoint={kv.Value.Record.Endpoint}");
             }
             if (node1.PeerCount > 0 && node2.PeerCount > 0) break;
         }
+
+        // Assert that we actually connected
+        Assert.True(node1.PeerCount > 0 && node2.PeerCount > 0, $"Nodes failed to connect after 20s: node1 peers={node1.PeerCount}, node2 peers={node2.PeerCount}");
+        Assert.True(node1.Dht.GetKnownPeers().Count > 0 && node2.Dht.GetKnownPeers().Count > 0, $"DHT not populated: node1 dht={node1.Dht.GetKnownPeers().Count}, node2 dht={node2.Dht.GetKnownPeers().Count}");
 
         await node1.StopAsync();
         await node2.StopAsync();
@@ -137,7 +143,7 @@ public class IntegrationTests
         // real UdpTransport). This is the critical path fixed by the public-key
         // handshake bug: the initiator must use the peer's 64-byte public key.
         var factory = CreateLoggerFactory();
-        var port = 19800 + Random.Shared.Next(100);
+        var port = 19800 + _random.Next(100);
 
         var config1 = new Config
         {
@@ -195,7 +201,7 @@ public class IntegrationTests
         // Uses a FallbackTunAdapter on node2 so decrypted packets are observable
         // without requiring admin/Wintun.
         var factory = CreateLoggerFactory();
-        var port = 19700 + Random.Shared.Next(100);
+        var port = 19700 + _random.Next(100);
 
         var config1 = new Config
         {
