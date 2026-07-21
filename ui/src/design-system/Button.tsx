@@ -1,11 +1,12 @@
 import { cn } from './cn';
+import { memo } from 'react';
 
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
   size?: 'sm' | 'md' | 'lg';
 }
 
-function Button({ children, variant = 'primary', size = 'md', disabled = false, className, ...props }: ButtonProps) {
+const Button = memo(function Button({ children, variant = 'primary', size = 'md', disabled = false, className, ...props }: ButtonProps) {
   const baseStyles = 'inline-flex items-center justify-center font-medium transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#313338] rounded-lg';
   
   const variants = {
@@ -36,7 +37,7 @@ function Button({ children, variant = 'primary', size = 'md', disabled = false, 
       {children}
     </button>
   );
-}
+});
 
 export { Button };
 export type { ButtonProps };

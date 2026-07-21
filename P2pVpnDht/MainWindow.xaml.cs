@@ -191,7 +191,10 @@ public partial class MainWindow : Window
                         BootstrapBox.Text = bootstrap;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(ex, "Failed to load main window settings");
+            }
         }
     }
 

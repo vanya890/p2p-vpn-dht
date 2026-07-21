@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, memo, useCallback } from 'react';
 import { Plus, Globe, AlertCircle } from 'lucide-react';
 import { Modal, Input, Button } from '../design-system';
 
@@ -9,13 +9,13 @@ interface Props {
   onJoin: (name: string, password: string) => void;
 }
 
-export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
+function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [description, setDescription] = useState('');
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) {
       setError('Network name is required');
@@ -25,7 +25,7 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
     if (mode === 'create') onCreate(name.trim(), password, description);
     else onJoin(name.trim(), password);
     onClose();
-  };
+  }, [name, mode, onCreate, onJoin, onClose]);
 
   return (
     <Modal title={mode === 'create' ? 'Create New Network' : 'Join Network'} onClose={onClose}>
@@ -78,3 +78,5 @@ export default function NetworkModal({ mode, onClose, onCreate, onJoin }: Props)
     </Modal>
   );
 }
+
+export default memo(NetworkModal);

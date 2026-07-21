@@ -197,7 +197,10 @@ public sealed class ContactStore
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load contacts from {Path}", _path);
+        }
     }
 
     private void Save()
@@ -208,7 +211,10 @@ public sealed class ContactStore
             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
             System.IO.File.WriteAllText(_path, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save contacts to {Path}", _path);
+        }
     }
 
     private sealed class ContactData

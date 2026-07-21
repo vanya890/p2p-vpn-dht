@@ -53,7 +53,7 @@ public sealed class UdpTransport : IDisposable
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "UDP receive error");
-                    try { await Task.Delay(100, ct); } catch { break; }
+                    try { await Task.Delay(100, ct); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying UDP receive"); break; }
                 }
             }
         }, ct);

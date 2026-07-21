@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, memo } from 'react';
 
 interface Props {
   children: React.ReactNode;
@@ -6,7 +6,7 @@ interface Props {
   onClose: () => void;
 }
 
-export default function Modal({ children, title, onClose }: Props) {
+function Modal({ children, title, onClose }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -43,5 +43,7 @@ export default function Modal({ children, title, onClose }: Props) {
     </div>
   );
 }
+
+export default memo(Modal);
 
 export type ModalProps = Props;

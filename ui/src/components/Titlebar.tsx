@@ -1,9 +1,10 @@
 import { Shield, Settings, Bell, Wifi, HelpCircle } from 'lucide-react';
 import { AppSettings } from '../types';
+import { memo } from 'react';
 
 interface Props { settings: AppSettings; onOpenSettings: () => void; connectionCount: number; }
 
-export default function Titlebar({ settings, onOpenSettings, connectionCount }: Props) {
+function Titlebar({ settings, onOpenSettings, connectionCount }: Props) {
   return (
     <div className="h-11 bg-[#131826] border-b border-white/5 flex items-center px-4 gap-3 flex-shrink-0 select-none">
       <div className="flex items-center gap-2">
@@ -30,3 +31,5 @@ export default function Titlebar({ settings, onOpenSettings, connectionCount }: 
     </div>
   );
 }
+
+export default memo(Titlebar);

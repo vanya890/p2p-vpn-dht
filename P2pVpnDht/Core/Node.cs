@@ -266,7 +266,7 @@ public sealed class Node : IAsyncDisposable
     public async Task StopAsync()
     {
         _logger.LogInformation("Stopping node...");
-        await _cts.CancelAsync();
+        _cts.Cancel();
 
         if (_tun != null)
             await _tun.StopAsync();
@@ -378,7 +378,10 @@ public sealed class Node : IAsyncDisposable
             Interlocked.Add(ref _bytesSent, data.Length);
             Interlocked.Increment(ref _packetsSent);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to send data to peer {Endpoint}", conn.Record.Endpoint);
+        }
     }
 
     private async Task StartTunAdapter()
@@ -694,7 +697,10 @@ public sealed class Node : IAsyncDisposable
             _contactStore.GetOrCreateContact("", remoteKey);
             _chatService?.HandleTypingIndicator(remoteKey, text);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle typing indicator from {Remote}", remote);
+        }
     }
 
     private void HandleEdit(IPEndPoint remote, byte[] payload)
@@ -709,7 +715,10 @@ public sealed class Node : IAsyncDisposable
             var newText = root.GetProperty("text").GetString() ?? "";
             _channelStore.EditMessage(channelId, messageId, newText);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle message edit from {Remote}", remote);
+        }
     }
 
     private void HandleDelete(IPEndPoint remote, byte[] payload)
@@ -723,7 +732,10 @@ public sealed class Node : IAsyncDisposable
             var messageId = root.GetProperty("messageId").GetString() ?? "";
             _channelStore.DeleteMessage(channelId, messageId);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to handle message deletion from {Remote}", remote);
+        }
     }
 
     private void HandleNatPing(IPEndPoint remote, byte[] payload)
@@ -734,7 +746,14 @@ public sealed class Node : IAsyncDisposable
             var pong = new byte[1 + payload.Length];
             pong[0] = Constants.MsgNatPong;
             payload.CopyTo(pong, 1);
-            try { await _transport.SendAsync(remote, pong, _cts.Token); } catch { }
+            try
+            {
+                await _transport.SendAsync(remote, pong, _cts.Token);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to send NAT pong to {Remote}", remote);
+            }
         });
     }
 
@@ -761,7 +780,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "DHT refresh error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying DHT refresh"); break; }
             }
         }
     }
@@ -773,8 +792,6 @@ public sealed class Node : IAsyncDisposable
             try
             {
                 var knownPeers = _dht.GetKnownPeers().ToList();
-                // Include our own record (with public key) so peers can initiate
-                // handshakes back to us.
                 knownPeers.Add(new NodeRecord
                 {
                     NodeId = _nodeId,
@@ -788,7 +805,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "PEX broadcast error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying PEX broadcast"); break; }
             }
         }
     }
@@ -808,7 +825,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "Network discovery error");
-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying network discovery"); break; }
             }
         }
     }
@@ -879,14 +896,17 @@ public sealed class Node : IAsyncDisposable
                         pingData.CopyTo(packet, 1);
                         await _transport.SendAsync(conn.Record.Endpoint, packet, _cts.Token);
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Failed to send QoS ping to peer {Endpoint}", conn.Record.Endpoint);
+                    }
                 }
             }
             catch (OperationCanceledException) { break; }
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "QoS monitor error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying QoS monitor"); break; }
             }
         }
     }
@@ -976,7 +996,7 @@ public sealed class Node : IAsyncDisposable
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Connection maintenance error");
-                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch { break; }
+                try { await Task.Delay(Constants.LongErrorRetryDelayMs, _cts.Token); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying connection maintenance"); break; }
             }
         }
     }
@@ -1017,13 +1037,13 @@ public sealed class Node : IAsyncDisposable
             await InitiateHandshakeAsync(peer.Endpoint, peer.PublicKey, _cts.Token);
             conn.HandshakeRetries = 0;
         }
-        catch
+        catch (Exception ex)
         {
             conn.HandshakeRetries++;
             var delay = Math.Min(1000 * (int)Math.Pow(2, conn.HandshakeRetries - 1), 30000);
-            _logger.LogDebug("Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
+            _logger.LogDebug(ex, "Handshake attempt {Count}/{Max} failed for {Peer}, retry in {Delay}ms",
                 conn.HandshakeRetries, conn.MaxHandshakeRetries, peerKey[..8], delay);
-            try { await Task.Delay(delay, _cts.Token); } catch { }
+            try { await Task.Delay(delay, _cts.Token); } catch (OperationCanceledException) { } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying handshake for {Peer}", peerKey[..8]); }
             if (conn.HandshakeRetries < conn.MaxHandshakeRetries)
                 _ = Task.Run(() => TryInitHandshake(peer), _cts.Token);
         }

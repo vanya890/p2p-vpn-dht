@@ -55,7 +55,7 @@ public sealed class LanDiscovery : IDisposable
             catch (Exception ex)
             {
                 _logger.LogDebug(ex, "LAN broadcast error");
-                try { await Task.Delay(Constants.ErrorRetryDelayMs, ct); } catch { break; }
+                try { await Task.Delay(Constants.ErrorRetryDelayMs, ct); } catch (OperationCanceledException) { break; } catch (Exception ex2) { _logger.LogWarning(ex2, "Failed to wait before retrying LAN broadcast"); break; }
             }
         }
     }
@@ -80,7 +80,10 @@ public sealed class LanDiscovery : IDisposable
                 }
             }
             catch (OperationCanceledException) { break; }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error receiving LAN discovery message");
+            }
         }
     }
 

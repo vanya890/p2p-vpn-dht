@@ -57,8 +57,6 @@ public sealed class ChannelStore
     private readonly ReaderWriterLockSlim _rwLock = new();
     private const int MaxMessagesPerChannel = 500;
     private const int MaxDirectMessages = 200;
-    private const int MaxMessagesPerChannel = 500;
-    private const int MaxDirectMessages = 200;
 
     public IReadOnlyList<Channel> GetChannels(string networkName)
     {
@@ -162,27 +160,120 @@ public sealed class ChannelStore
         _unreadCounts.AddOrUpdate(channelId, 1, (_, count) => count + 1);
     }
 
-    public IReadOnlyList<ChannelMessage> GetMessages(string channelId, int limit = 50)
+    public ChannelMessagesResult GetMessages(string channelId, int limit = 50, string? cursor = null)
     {
         if (!_channelMessages.TryGetValue(channelId, out var msgs))
-            return Array.Empty<ChannelMessage>();
+            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
+        
         var msgList = msgs.ToList();
-        var count = Math.Min(limit, msgList.Count);
-        if (count == 0) return Array.Empty<ChannelMessage>();
-        var result = new ChannelMessage[count];
-        var idx = 0;
-        for (var i = msgList.Count - 1; i >= 0 && idx < count; i--)
+        var total = msgList.Count;
+        
+        if (total == 0)
+            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
+        
+        int startIndex;
+        int count;
+        
+        if (!string.IsNullOrEmpty(cursor))
         {
-            if (!msgList[i].IsDeleted)
-                result[idx++] = msgList[i];
+            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
+            if (cursorMsg != null)
+            {
+                var cursorIdx = msgList.IndexOf(cursorMsg);
+                if (cursorIdx > 0)
+                {
+                    startIndex = cursorIdx - 1;
+                    count = Math.Min(limit, startIndex + 1);
+                }
+                else
+                {
+                    startIndex = 0;
+                    count = Math.Min(limit, total);
+                }
+            }
+            else
+            {
+                startIndex = 0;
+                count = Math.Min(limit, total);
+            }
         }
-        if (idx < count)
+        else
         {
-            var resized = new ChannelMessage[idx];
-            Array.Copy(result, 0, resized, 0, idx);
-            return resized;
+            startIndex = Math.Max(0, total - limit);
+            count = Math.Min(limit, total);
         }
-        return result;
+        
+        var result = new List<ChannelMessage>();
+        var seen = new HashSet<string>();
+        
+        for (var i = startIndex; i >= 0 && result.Count < count; i--)
+        {
+            var msg = msgList[i];
+            if (!msg.IsDeleted && seen.Add(msg.Id))
+                result.Add(msg);
+        }
+        
+        result.Reverse();
+        
+        var hasPrev = startIndex > 0;
+        var hasNext = startIndex + count < total;
+        var firstId = result.Count > 0 ? result[0].Id : null;
+        var lastId = result.Count > 0 ? result[^1].Id : null;
+        
+        return new ChannelMessagesResult(result, hasPrev, hasNext, firstId, lastId);
+    }
+    
+    public ChannelMessagesResult GetMessagesForward(string channelId, int limit = 50, string? cursor = null)
+    {
+        if (!_channelMessages.TryGetValue(channelId, out var msgs))
+            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
+        
+        var msgList = msgs.ToList();
+        var total = msgList.Count;
+        
+        if (total == 0)
+            return new ChannelMessagesResult(Array.Empty<ChannelMessage>(), false, false, null, null);
+        
+        int startIndex;
+        int count;
+        
+        if (!string.IsNullOrEmpty(cursor))
+        {
+            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
+            if (cursorMsg != null)
+            {
+                var cursorIdx = msgList.IndexOf(cursorMsg);
+                startIndex = cursorIdx + 1;
+                count = limit;
+            }
+            else
+            {
+                startIndex = 0;
+                count = Math.Min(limit, total);
+            }
+        }
+        else
+        {
+            startIndex = 0;
+            count = Math.Min(limit, total);
+        }
+        
+        var result = new List<ChannelMessage>();
+        var seen = new HashSet<string>();
+        
+        for (var i = startIndex; i < msgList.Count && result.Count < count; i++)
+        {
+            var msg = msgList[i];
+            if (!msg.IsDeleted && seen.Add(msg.Id))
+                result.Add(msg);
+        }
+        
+        var hasPrev = startIndex > 0;
+        var hasNext = startIndex + count < total;
+        var firstId = result.Count > 0 ? result[0].Id : null;
+        var lastId = result.Count > 0 ? result[^1].Id : null;
+        
+        return new ChannelMessagesResult(result, hasPrev, hasNext, firstId, lastId);
     }
 
     public bool EditMessage(string channelId, string messageId, string newText)
@@ -299,27 +390,68 @@ public sealed class ChannelStore
         _unreadCounts.AddOrUpdate($"dm_{dm.SenderIp}", 1, (_, count) => count + 1);
     }
 
-    public IReadOnlyList<DirectMessage> GetDirectMessages(string ip1, string ip2, int limit = 50)
+    public DirectMessagesResult GetDirectMessages(string ip1, string ip2, int limit = 50, string? cursor = null)
     {
         var key = GetDmKey(ip1, ip2);
         if (!_directMessages.TryGetValue(key, out var msgs))
-            return Array.Empty<DirectMessage>();
+            return new DirectMessagesResult(Array.Empty<DirectMessage>(), false, false, null, null);
+        
         var msgList = msgs.ToList();
-        var count = Math.Min(limit, msgList.Count);
-        if (count == 0) return Array.Empty<DirectMessage>();
-        var result = new DirectMessage[count];
-        var idx = 0;
-        for (var i = msgList.Count - 1; i >= 0 && idx < count; i--)
+        var total = msgList.Count;
+        
+        if (total == 0)
+            return new DirectMessagesResult(Array.Empty<DirectMessage>(), false, false, null, null);
+        
+        int startIndex;
+        int count;
+        
+        if (!string.IsNullOrEmpty(cursor))
         {
-            result[idx++] = msgList[i];
+            var cursorMsg = msgList.FirstOrDefault(m => m.Id == cursor);
+            if (cursorMsg != null)
+            {
+                var cursorIdx = msgList.IndexOf(cursorMsg);
+                if (cursorIdx > 0)
+                {
+                    startIndex = cursorIdx - 1;
+                    count = Math.Min(limit, startIndex + 1);
+                }
+                else
+                {
+                    startIndex = 0;
+                    count = Math.Min(limit, total);
+                }
+            }
+            else
+            {
+                startIndex = 0;
+                count = Math.Min(limit, total);
+            }
         }
-        if (idx < count)
+        else
         {
-            var resized = new DirectMessage[idx];
-            Array.Copy(result, 0, resized, 0, idx);
-            return resized;
+            startIndex = Math.Max(0, total - limit);
+            count = Math.Min(limit, total);
         }
-        return result;
+        
+        var result = new List<DirectMessage>();
+        var seen = new HashSet<string>();
+        
+        for (var i = startIndex; i >= 0 && result.Count < count; i--)
+        {
+            var msg = msgList[i];
+            if (seen.Add(msg.Id))
+                result.Add(msg);
+        }
+        
+        result.Reverse();
+        
+        var hasPrev = startIndex > 0;
+        var hasNext = startIndex + count < total;
+        var firstId = result.Count > 0 ? result[0].Id : null;
+        var lastId = result.Count > 0 ? result[^1].Id : null;
+        
+        return new DirectMessagesResult(result, hasPrev, hasNext, firstId, lastId);
     }
 
     public IReadOnlyList<string> GetDmConversations(string myIp)
@@ -358,6 +490,53 @@ public sealed class ChannelStore
         foreach (var ch in _networkChannels[networkName])
             _channelMessages.TryAdd(ch.Id, new ConcurrentBag<ChannelMessage>());
     }
+}
+
+public sealed class ChannelMessagesResult
+{
+    public IReadOnlyList<ChannelMessage> Messages { get; init; }
+    public bool HasPrevious { get; init; }
+    public bool HasNext { get; init; }
+    public string? FirstCursor { get; init; }
+    public string? LastCursor { get; init; }
+    
+    public ChannelMessagesResult(
+        IReadOnlyList<ChannelMessage> messages,
+        bool hasPrevious,
+        bool hasNext,
+        string? firstCursor,
+        string? lastCursor)
+    {
+        Messages = messages;
+        HasPrevious = hasPrevious;
+        HasNext = hasNext;
+        FirstCursor = firstCursor;
+        LastCursor = lastCursor;
+    }
+}
+
+public sealed class DirectMessagesResult
+{
+    public IReadOnlyList<DirectMessage> Messages { get; init; }
+    public bool HasPrevious { get; init; }
+    public bool HasNext { get; init; }
+    public string? FirstCursor { get; init; }
+    public string? LastCursor { get; init; }
+    
+    public DirectMessagesResult(
+        IReadOnlyList<DirectMessage> messages,
+        bool hasPrevious,
+        bool hasNext,
+        string? firstCursor,
+        string? lastCursor)
+    {
+        Messages = messages;
+        HasPrevious = hasPrevious;
+        HasNext = hasNext;
+        FirstCursor = firstCursor;
+        LastCursor = lastCursor;
+    }
+}
 
     public void IncrementUnread(string channelId, string excludeSenderIp)
     {
@@ -396,11 +575,13 @@ public sealed class ChannelStore
 
     public List<ChannelMessage> SearchMessages(string networkName, string query, int limit = 50)
     {
-        lock (_lock)
+        try
         {
-            var results = new List<ChannelMessage>();
-            if (!_networkChannels.ContainsKey(networkName)) return results;
-            var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
+            lock (_lock)
+            {
+                var results = new List<ChannelMessage>();
+                if (!_networkChannels.ContainsKey(networkName)) return results;
+                var channelIds = _networkChannels[networkName].Select(c => c.Id).ToHashSet();
             
             foreach (var kvp in _channelMessages)
             {
@@ -424,5 +605,55 @@ public sealed class ChannelStore
                 results.RemoveRange(limit, results.Count - limit);
             return results;
         }
+        catch (Exception ex)
+        {
+            return new List<ChannelMessage>();
+        }
+    }
+}
+
+public sealed class ChannelMessagesResult
+{
+    public IReadOnlyList<ChannelMessage> Messages { get; init; }
+    public bool HasPrevious { get; init; }
+    public bool HasNext { get; init; }
+    public string? FirstCursor { get; init; }
+    public string? LastCursor { get; init; }
+    
+    public ChannelMessagesResult(
+        IReadOnlyList<ChannelMessage> messages,
+        bool hasPrevious,
+        bool hasNext,
+        string? firstCursor,
+        string? lastCursor)
+    {
+        Messages = messages;
+        HasPrevious = hasPrevious;
+        HasNext = hasNext;
+        FirstCursor = firstCursor;
+        LastCursor = lastCursor;
+    }
+}
+
+public sealed class DirectMessagesResult
+{
+    public IReadOnlyList<DirectMessage> Messages { get; init; }
+    public bool HasPrevious { get; init; }
+    public bool HasNext { get; init; }
+    public string? FirstCursor { get; init; }
+    public string? LastCursor { get; init; }
+    
+    public DirectMessagesResult(
+        IReadOnlyList<DirectMessage> messages,
+        bool hasPrevious,
+        bool hasNext,
+        string? firstCursor,
+        string? lastCursor)
+    {
+        Messages = messages;
+        HasPrevious = hasPrevious;
+        HasNext = hasNext;
+        FirstCursor = firstCursor;
+        LastCursor = lastCursor;
     }
 }

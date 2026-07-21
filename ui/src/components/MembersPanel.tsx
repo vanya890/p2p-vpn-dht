@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useMemo, memo } from 'react';
 import { ChevronDown, ChevronRight, Activity, Globe, Server, Users, Timer, ArrowUp, ArrowDown } from 'lucide-react';
 import { Spinner } from '../design-system';
 import type { Peer, DHTDetail, Friend } from '../types';
@@ -49,30 +49,30 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
 }
 
-export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends, onPing, onSendDm, onSendFile, onAddFriend, onRemoveFriend, onRefreshDHT }: MembersPanelProps) {
+function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends, onPing, onSendDm, onSendFile, onAddFriend, onRemoveFriend, onRefreshDHT }: MembersPanelProps) {
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; peer: Peer } | null>(null);
   const [dhtCollapsed, setDhtCollapsed] = useState(false);
   const [showFriendsOnly, setShowFriendsOnly] = useState(false);
 
-  const friendIds = new Set(friends.map(f => f.peerId));
+  const friendIds = useMemo(() => new Set(friends.map(f => f.peerId)), [friends]);
 
-  const allMembers: Peer[] = [
-    { id: myNodeId, name: myName, virtualIp: myVirtualIp, status: 'connected', isOwner: true },
+  const allMembers = useMemo(() => [
+    { id: myNodeId, name: myName, virtualIp: myVirtualIp, status: 'connected' as const, isOwner: true },
     ...peers,
-  ];
+  ], [myNodeId, myName, myVirtualIp, peers]);
 
-  const online = allMembers.filter(p => p.status === 'connected');
-  const offline = allMembers.filter(p => p.status !== 'connected');
+  const online = useMemo(() => allMembers.filter(p => p.status === 'connected'), [allMembers]);
+  const offline = useMemo(() => allMembers.filter(p => p.status !== 'connected'), [allMembers]);
 
-  const displayOnline = showFriendsOnly ? online.filter(p => p.isOwner || friendIds.has(p.id)) : online;
-  const displayOffline = showFriendsOnly ? offline.filter(p => friendIds.has(p.id)) : offline;
+  const displayOnline = useMemo(() => showFriendsOnly ? online.filter(p => p.isOwner || friendIds.has(p.id)) : online, [showFriendsOnly, online, friendIds]);
+  const displayOffline = useMemo(() => showFriendsOnly ? offline.filter(p => friendIds.has(p.id)) : offline, [showFriendsOnly, offline, friendIds]);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, peer: Peer) => {
     e.preventDefault();
     setContextMenu({ x: e.clientX, y: e.clientY, peer });
-  }, []);
+  }, [setContextMenu]);
 
-  const renderMember = (peer: Peer) => (
+  const renderMember = useCallback((peer: Peer) => (
     <div
       key={peer.id}
       onContextMenu={e => handleContextMenu(e, peer)}
@@ -110,7 +110,7 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
       </div>
       {friendIds.has(peer.id) && <span className="text-[9px] text-[#5865f2]">★</span>}
     </div>
-  );
+  ), [handleContextMenu, friendIds]);
 
   return (
     <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto" role="region" aria-label="Members list">
@@ -207,11 +207,13 @@ export default function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dht
   );
 }
 
-function DHTRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+const DHTRow = memo(function DHTRow({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
   return (
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-1.5 text-gray-500">{icon}<span className="text-[10px]">{label}</span></div>
       <span className="text-[10px] text-gray-400 font-mono">{value}</span>
     </div>
   );
-}
+});
+
+export default memo(MembersPanel);

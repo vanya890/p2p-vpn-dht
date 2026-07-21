@@ -1,15 +1,20 @@
 import { Network, TunnelStats } from '../types';
 import { Wifi, WifiOff, Shield, Users, Activity, Key, Globe, ChevronDown, Trash2, LogOut } from 'lucide-react';
-import { useState } from 'react';
+import { useState, memo, useMemo, useCallback } from 'react';
 
 interface Props { network: Network; stats: TunnelStats; onLeave: () => void; onDelete: () => void; }
 
 function formatBytes(b: number) { if (b < 1048576) return `${(b/1024).toFixed(1)} KB`; return `${(b/1048576).toFixed(1)} MB`; }
 function formatUptime(s: number) { return `${Math.floor(s/3600)}h ${Math.floor((s%3600)/60)}m ${s%60}s`; }
 
-export default function NetworkHeader({ network, stats, onLeave, onDelete }: Props) {
+function NetworkHeader({ network, stats, onLeave, onDelete }: Props) {
   const [menuOpen, setMenuOpen] = useState(false);
-  const connectedPeers = network.peers.filter(p => p.status === 'connected').length;
+  const connectedPeers = useMemo(() => network.peers.filter(p => p.status === 'connected').length, [network.peers]);
+
+  const handleMenuToggle = useCallback(() => {
+    setMenuOpen(open => !open);
+  }, []);
+
   return (
     <div className="bg-[#1e2435] border-b border-white/5 px-6 py-4">
       <div className="flex items-start justify-between gap-4">
@@ -44,7 +49,7 @@ export default function NetworkHeader({ network, stats, onLeave, onDelete }: Pro
             ))}
           </div>
           <div className="relative">
-            <button onClick={() => setMenuOpen(o => !o)} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-medium transition-colors border border-white/10">Manage<ChevronDown size={12} /></button>
+            <button onClick={handleMenuToggle} className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 text-gray-300 text-xs font-medium transition-colors border border-white/10">Manage<ChevronDown size={12} /></button>
             {menuOpen && (
               <div className="absolute right-0 top-9 w-44 bg-[#252b3b] border border-white/10 rounded-xl shadow-2xl z-50 overflow-hidden py-1" onMouseLeave={() => setMenuOpen(false)}>
                 <button className="w-full flex items-center gap-2 px-4 py-2.5 text-xs text-red-400 hover:bg-red-500/10 transition-colors" onClick={() => { if (network.isOwner) { onDelete(); } else { onLeave(); } setMenuOpen(false); }}>
@@ -59,3 +64,5 @@ export default function NetworkHeader({ network, stats, onLeave, onDelete }: Pro
     </div>
   );
 }
+
+export default memo(NetworkHeader);

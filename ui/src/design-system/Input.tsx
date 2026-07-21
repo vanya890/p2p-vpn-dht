@@ -1,11 +1,12 @@
 import { cn } from './cn';
+import { memo } from 'react';
 
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
   label?: string;
   error?: string;
 }
 
-function Input({ label, error, className, ...props }: InputProps) {
+const Input = memo(function Input({ label, error, className, ...props }: InputProps) {
   return (
     <div className="space-y-1">
       {label && (
@@ -32,7 +33,7 @@ function Input({ label, error, className, ...props }: InputProps) {
       )}
     </div>
   );
-}
+});
 
 export { Input };
 export type { InputProps };

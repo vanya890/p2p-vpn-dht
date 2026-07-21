@@ -8,6 +8,8 @@ interface TransferInfo {
   targetIp: string;
 }
 
+import { memo, useMemo } from 'react';
+
 interface FileTransferBarProps {
   transfers: TransferInfo[];
 }
@@ -29,12 +31,17 @@ function getStatusColor(status: string) {
   }
 }
 
-export default function FileTransferBar({ transfers }: FileTransferBarProps) {
+function FileTransferBar({ transfers }: FileTransferBarProps) {
+  const sortedTransfers = useMemo(() => {
+    if (!transfers) return [];
+    return transfers.sort((a, b) => b.bytesTransferred - a.bytesTransferred);
+  }, [transfers]);
+
   if (transfers.length === 0) return null;
 
   return (
     <div className="px-4 py-2 bg-[#2b2d31] border-t border-[#1f2023]">
-      {transfers.map(t => (
+      {sortedTransfers.map(t => (
         <div key={t.id} className="flex items-center gap-3 py-1">
           <div className="w-5 h-5 rounded bg-[#5865f2]/20 flex items-center justify-center flex-shrink-0">
             <span className="text-[10px] text-[#5865f2] font-bold">↑</span>
@@ -65,5 +72,7 @@ export default function FileTransferBar({ transfers }: FileTransferBarProps) {
     </div>
   );
 }
+
+export default memo(FileTransferBar);
 
 export type { TransferInfo };

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, memo, useCallback, useMemo } from 'react';
 import { X, Settings, User, Wifi, MessageSquare, FolderOpen, Shield, MapPin } from 'lucide-react';
 import { Modal, Toggle as DesignSystemToggle } from '../design-system';
 import type { AppSettings } from '../types';
@@ -12,7 +12,7 @@ interface SettingsModalProps {
   onClose: () => void;
 }
 
-export default function SettingsModal({ settings, networkInfo, onSave, onClose }: SettingsModalProps) {
+function SettingsModal({ settings, networkInfo, onSave, onClose }: SettingsModalProps) {
   const [local, setLocal] = useState({
     username: settings?.username || '',
     avatarColor: settings?.avatarColor || '#5865f2',
@@ -21,12 +21,24 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
     minimizeToTray: settings?.minimizeToTray ?? true,
   });
 
-  const upd = <K extends keyof typeof local>(k: K, v: typeof local[K]) => setLocal(p => ({ ...p, [k]: v }));
+  const upd = useCallback(<K extends keyof typeof local>(k: K, v: typeof local[K]) => setLocal(p => ({ ...p, [k]: v })), [setLocal]);
 
-  const handleSave = () => {
+  const handleSave = useCallback(() => {
     onSave(local);
     onClose();
-  };
+  }, [local, onSave, onClose]);
+
+  const avatarButtons = useMemo(() => {
+    if (!local) return [];
+    return AVATAR_COLORS.map(color => (
+      <button
+        key={color}
+        onClick={() => upd('avatarColor', color)}
+        className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
+        style={{ backgroundColor: color }}
+      />
+    ));
+  }, [local, upd]);
 
   return (
     <Modal title="Settings" onClose={onClose}>
@@ -83,14 +95,7 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
               <div>
                 <label className="text-xs text-gray-400 mb-2 block">Avatar Color</label>
                 <div className="flex gap-2">
-                  {AVATAR_COLORS.map(color => (
-                    <button
-                      key={color}
-                      onClick={() => upd('avatarColor', color)}
-                      className={`w-8 h-8 rounded-full transition-all ${local.avatarColor === color ? 'ring-2 ring-offset-2 ring-offset-[#313338] ring-white scale-110' : 'hover:scale-105'}`}
-                      style={{ backgroundColor: color }}
-                    />
-                  ))}
+                  {avatarButtons}
                 </div>
               </div>
             </section>
@@ -133,16 +138,30 @@ export default function SettingsModal({ settings, networkInfo, onSave, onClose }
   );
 }
 
-function InfoRow({ label, value }: { label: string; value: string }) {
+const InfoRow = memo(function InfoRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-center justify-between">
       <span className="text-xs text-gray-500">{label}</span>
       <span className="text-xs text-gray-300 font-mono">{value}</span>
     </div>
   );
-}
+});
 
-function SettingsToggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
+const SettingsToggle = memo(function SettingsToggle({ label, icon, value, onChange }: { label: string; icon: React.ReactNode; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
+      <div className="flex items-center gap-2 text-sm text-gray-300">
+        {icon}
+        <span>{label}</span>
+      </div>
+      <DesignSystemToggle label={label} onChange={onChange}>
+        {value ? 'On' : 'Off'}
+      </DesignSystemToggle>
+    </div>
+  );
+});
+
+export default memo(SettingsModal);
   return (
     <div className="flex items-center justify-between py-2 px-3 rounded bg-[#1e1f22]">
       <div className="flex items-center gap-2 text-sm text-gray-300">

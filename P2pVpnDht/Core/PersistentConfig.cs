@@ -57,7 +57,10 @@ public static class PersistentConfig
                 };
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load persistent config from {Path}", _path);
+        }
 
         return new Config
         {

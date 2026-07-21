@@ -48,7 +48,10 @@ public sealed class RateLimiter : IDisposable
                     _buckets.TryRemove(key, out _);
                 await Task.Delay(_cleanupIntervalMs);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Error in rate limiter cleanup loop");
+            }
         }
     }
 

@@ -1,6 +1,6 @@
 import { LogEntry } from '../types';
 import { Terminal, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, memo, useMemo } from 'react';
 
 interface Props { logs: LogEntry[]; onClear: () => void; }
 
@@ -10,9 +10,22 @@ const levelText: Record<LogEntry['level'], string> = { debug: 'text-gray-500', i
 function pad2(n: number) { return n.toString().padStart(2, '0'); }
 function fmt(d: Date) { return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`; }
 
-export default function LogPanel({ logs, onClear }: Props) {
+function LogPanel({ logs, onClear }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [logs.length]);
+
+  const formattedLogs = useMemo(() => {
+    if (!logs) return [];
+    return logs.map(entry => (
+      <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
+        <span className="text-gray-600 flex-shrink-0">{fmt(entry.timestamp)}</span>
+        <span className={`flex-shrink-0 uppercase font-bold w-10 ${levelColor[entry.level]}`}>{entry.level}</span>
+        {entry.source && <span className="flex-shrink-0 text-gray-600">[{entry.source}]</span>}
+        <span className={levelText[entry.level]}>{entry.message}</span>
+      </div>
+    ));
+  }, [logs]);
+
   return (
     <div className="bg-[#111520] border border-white/5 rounded-xl overflow-hidden flex flex-col h-56">
       <div className="px-4 py-2.5 border-b border-white/5 flex items-center justify-between flex-shrink-0">
@@ -20,16 +33,11 @@ export default function LogPanel({ logs, onClear }: Props) {
         <button onClick={onClear} className="p-0.5 rounded hover:bg-white/10 text-gray-600 hover:text-gray-400 transition-colors"><X size={12} /></button>
       </div>
       <div className="flex-1 overflow-y-auto px-4 py-2 font-mono text-[11px] space-y-0.5">
-        {logs.map(entry => (
-          <div key={entry.id} className="flex items-start gap-2 leading-relaxed">
-            <span className="text-gray-600 flex-shrink-0">{fmt(entry.timestamp)}</span>
-            <span className={`flex-shrink-0 uppercase font-bold w-10 ${levelColor[entry.level]}`}>{entry.level}</span>
-            {entry.source && <span className="flex-shrink-0 text-gray-600">[{entry.source}]</span>}
-            <span className={levelText[entry.level]}>{entry.message}</span>
-          </div>
-        ))}
+        {formattedLogs}
         <div ref={endRef} />
       </div>
     </div>
   );
 }
+
+export default memo(LogPanel);

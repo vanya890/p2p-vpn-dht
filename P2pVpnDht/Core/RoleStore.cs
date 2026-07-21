@@ -144,7 +144,10 @@ public sealed class RoleStore
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to load roles from {Path}", _path);
+        }
     }
 
     private void Save()
@@ -155,6 +158,9 @@ public sealed class RoleStore
             var json = JsonSerializer.Serialize(data, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_path, json);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save roles to {Path}", _path);
+        }
     }
 }
