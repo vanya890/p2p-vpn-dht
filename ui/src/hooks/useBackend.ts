@@ -59,32 +59,21 @@ export function useBackend() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [transfers, setTransfers] = useState<Array<{id: string; fileName: string; fileSize: number; bytesTransferred: number; progress: number; status: string; targetIp: string}>>([]);
-  
-  const [channelCursors, setChannelCursors] = useState<Record<string, {first: string|null; last: string|null}>>({});
-  const [channelHasMorePrev, setChannelHasMorePrev] = useState<Record<string, boolean>>({});
-  const [channelHasMoreNext, setChannelHasMoreNext] = useState<Record<string, boolean>>({});
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<number | undefined>(undefined);
   const logIdRef = useRef(100);
   const pendingMessagesRef = useRef<Array<{ action: string; data?: Record<string, unknown> }>>([]);
   const msgIdRef = useRef(100);
-  const logsRef = useRef<Map<string, LogEntry>>(new Map());
+  const typingTimeoutsRef = useRef<Map<string, number>>(new Map());
 
   const addLog = useCallback((level: LogEntry['level'], message: string, source?: string) => {
-    const id = String(logIdRef.current++);
-    const entry: LogEntry = {
-      id,
+    setLogs(prev => [{
+      id: String(logIdRef.current++),
       timestamp: new Date(),
       level,
       message,
       source
-    };
-    logsRef.current.set(id, entry);
-    
-    setLogs(prev => {
-      const newLogs = [entry, ...Array.from(prev.values()).slice(0, 199)];
-      return newLogs;
-    });
+    }, ...prev].slice(0, 200));
   }, []);
 
   const sendAction = useCallback((action: string, data?: Record<string, unknown>) => {
@@ -144,7 +133,7 @@ export function useBackend() {
             addLog('info', `[Chat] ${data.data.sender}: ${data.data.text}`, 'CHAT');
           } else if (data.event === 'dm_message') {
             const msg: ChannelMessage = {
-              id: data.data.id || String(msgIdRef.current++),
+              id: String(msgIdRef.current++),
               channel: `dm-${data.data.sender}`,
               sender: data.data.sender,
               senderName: data.data.senderName || data.data.sender,
@@ -152,23 +141,17 @@ export function useBackend() {
               timestamp: new Date(data.data.timestamp || Date.now()),
               isDM: true,
             };
-            setMessages(prev => {
-              if (prev.some(m => m.id === msg.id)) return prev;
-              return [...prev, msg];
-            });
+            setMessages(prev => [...prev, msg]);
           } else if (data.event === 'channel_message') {
             const msg: ChannelMessage = {
-              id: data.data.id || String(msgIdRef.current++),
+              id: String(msgIdRef.current++),
               channel: data.data.channel,
               sender: data.data.sender,
               senderName: data.data.senderName || data.data.sender,
               text: data.data.text,
               timestamp: new Date(data.data.timestamp || Date.now()),
             };
-            setMessages(prev => {
-              if (prev.some(m => m.id === msg.id)) return prev;
-              return [...prev, msg];
-            });
+            setMessages(prev => [...prev, msg]);
           } else if (data.event === 'channel_created') {
             const ch: Channel = {
               id: data.data.id || data.data.name,
@@ -185,7 +168,14 @@ export function useBackend() {
             const userName = data.data.senderName || data.data.sender;
             setTypingUsers(prev => {
               if (prev.includes(userName)) return prev;
-              setTimeout(() => setTypingUsers(p => p.filter(u => u !== userName)), 3000);
+              if (typingTimeoutsRef.current.has(userName)) {
+                clearTimeout(typingTimeoutsRef.current.get(userName)!);
+              }
+              const timeoutId = window.setTimeout(() => {
+                setTypingUsers(p => p.filter(u => u !== userName));
+                typingTimeoutsRef.current.delete(userName);
+              }, 3000);
+              typingTimeoutsRef.current.set(userName, timeoutId);
               return [...prev, userName];
             });
           } else if (data.event === 'friend_added') {
@@ -208,34 +198,15 @@ export function useBackend() {
               isDefault: c.isDefault,
             })));
           } else if (data.messages !== undefined && Array.isArray(data.messages)) {
-            const channel = data.messages[0]?.channel || 'general';
-            setMessages(prev => {
-              const existingIds = new Set(prev.map(m => m.id));
-              const newMessages = data.messages
-                .map((m: ChannelMessage, i: number) => ({
-                  id: m.id || String(msgIdRef.current++),
-                  channel: m.channel,
-                  sender: m.sender,
-                  senderName: m.senderName || m.sender,
-                  text: m.text,
-                  timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
-                  isDM: m.isDM,
-                }))
-                .filter(m => !existingIds.has(m.id));
-              
-              if (newMessages.length === 0) return prev;
-              return [...prev, ...newMessages];
-            });
-            
-            if (data.pagination) {
-              setChannelCursors(prev => ({ ...prev, [channel]: {
-                first: data.pagination.firstCursor ?? prev[channel]?.first ?? null,
-                last: data.pagination.lastCursor ?? prev[channel]?.last ?? null,
-              } }));
-              setChannelHasMorePrev(prev => ({ ...prev, [channel]: data.pagination.hasPrev ?? false }));
-              setChannelHasMoreNext(prev => ({ ...prev, [channel]: data.pagination.hasNext ?? false }));
-            }
-          }
+            setMessages(data.messages.map((m: ChannelMessage, i: number) => ({
+              id: m.id || String(msgIdRef.current++),
+              channel: m.channel,
+              sender: m.sender,
+              senderName: m.senderName || m.sender,
+              text: m.text,
+              timestamp: m.timestamp ? new Date(m.timestamp) : new Date(),
+              isDM: m.isDM,
+            })));
           } else if (data.networks !== undefined && Array.isArray(data.networks)) {
             setKnownNetworks(data.networks);
           } else if (data.nodeId !== undefined && data.virtualIp !== undefined && data.network !== undefined) {
@@ -275,20 +246,18 @@ export function useBackend() {
               setDhtNodes(data);
             }
           }
-        } catch (err) {
-          console.error('WebSocket parsing failed:', err);
-        }
+        } catch {}
       };
 
       ws.onclose = () => {
         setConnected(false);
+        addLog('warn', 'Disconnected from backend', 'BRIDGE');
         reconnectTimer.current = window.setTimeout(connect, Math.min(3000 * Math.pow(2, reconnectAttempt), 30000));
         setReconnectAttempt(a => a + 1);
         addLog('warn', 'Disconnected from backend, reconnecting...', 'BRIDGE');
       };
 
-      ws.onerror = (err) => {
-        addLog('error', 'WebSocket error occurred', 'BRIDGE');
+      ws.onerror = () => {
         ws.close();
       };
     } catch {
@@ -371,8 +340,8 @@ export function useBackend() {
     addLog('warn', `Deleted channel: #${name}`, 'CHANNEL');
   }, [sendAction, addLog]);
 
-  const getMessages = useCallback((channel: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
-    sendAction('get_messages', { channel, cursor, direction });
+  const getMessages = useCallback((channel: string) => {
+    sendAction('get_messages', { channel });
   }, [sendAction]);
 
   const sendMessage = useCallback((channel: string, text: string) => {
@@ -383,8 +352,8 @@ export function useBackend() {
     sendAction('send_dm', { peerId, text });
   }, [sendAction]);
 
-  const getDM = useCallback((peerId: string, cursor?: string, direction: 'backward'|'forward' = 'backward') => {
-    sendAction('get_dm', { peerId, cursor, direction });
+  const getDM = useCallback((peerId: string) => {
+    sendAction('get_dm', { peerId });
   }, [sendAction]);
 
   const getDMConversations = useCallback(() => {
@@ -447,6 +416,8 @@ export function useBackend() {
     return () => {
       clearInterval(refreshInterval);
       clearTimeout(reconnectTimer.current);
+      typingTimeoutsRef.current.forEach(timeoutId => clearTimeout(timeoutId));
+      typingTimeoutsRef.current.clear();
       wsRef.current?.close();
     };
   }, [connect, refreshAll]);
@@ -470,9 +441,6 @@ export function useBackend() {
     settings,
     inviteCode,
     transfers,
-    channelCursors,
-    channelHasMorePrev,
-    channelHasMoreNext,
     addLog,
     connectToPeer,
     pingPeer,

@@ -1,12 +1,14 @@
-import { useEffect, useRef, memo } from 'react';
+import { useEffect, useRef } from 'react';
+import { ANIMATION_DURATION } from '../design-system/tokens';
 
 interface Props {
   children: React.ReactNode;
   title?: string;
   onClose: () => void;
+  describedBy?: string;
 }
 
-function Modal({ children, title, onClose }: Props) {
+export default function Modal({ children, title, onClose, describedBy }: Props) {
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -28,11 +30,12 @@ function Modal({ children, title, onClose }: Props) {
       className="fixed inset-0 z-[100] flex items-center justify-center p-4"
       onClick={onClose}
     >
-      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity" />
+      <div className="fixed inset-0 bg-black/60 backdrop-blur-sm transition-opacity duration-[${ANIMATION_DURATION.normal}]" />
       <div
         ref={ref}
         role="dialog"
         aria-modal="true"
+        aria-labelledby={describedBy}
         aria-label={title}
         tabIndex={-1}
         className="relative z-10 w-full max-w-lg rounded-xl bg-[#313338] shadow-2xl outline-none"
@@ -43,5 +46,3 @@ function Modal({ children, title, onClose }: Props) {
     </div>
   );
 }
-
-export default memo(Modal);

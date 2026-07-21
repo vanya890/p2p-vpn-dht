@@ -1,6 +1,7 @@
 import { useState, useCallback, useMemo, memo } from 'react';
 import { ChevronDown, ChevronRight, Activity, Globe, Server, Users, Timer, ArrowUp, ArrowDown } from 'lucide-react';
 import { Spinner } from '../design-system';
+import { ANIMATION_DURATION } from '../design-system/tokens';
 import type { Peer, DHTDetail, Friend } from '../types';
 import ContextMenu, { buildMemberMenu } from './ContextMenu';
 
@@ -93,7 +94,7 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
             {peer.name}
             {peer.isOwner && <span className="ml-1 text-[9px] bg-[#5865f2]/20 text-[#5865f2] px-1 rounded">YOU</span>}
           </span>
-          <span className="absolute left-0 -top-7 bg-[#111214] text-[10px] text-gray-400 px-2 py-1 rounded border border-[#1f2023] whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity font-mono">
+          <span className="absolute left-0 -top-7 bg-[#111214] text-[10px] text-gray-400 px-2 py-1 rounded border border-[#1f2023] whitespace-nowrap opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity duration-[${ANIMATION_DURATION.normal}] font-mono">
             {peer.virtualIp}
             {peer.latency !== undefined && peer.latency > 0 && (
               <span className="ml-2">
@@ -113,45 +114,54 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
   ), [handleContextMenu, friendIds]);
 
   return (
-    <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto" role="region" aria-label="Members list">
+    <div className="w-60 bg-[#2b2d31] flex-shrink-0 flex flex-col overflow-y-auto" role="region" aria-label="Members list" aria-labelledby="members-panel-title">
       {/* Friends toggle */}
-      <div className="px-4 pt-4 pb-1 flex items-center justify-between">
+      <div className="px-4 pt-4 pb-1 flex items-center justify-between" id="members-panel-title">
         <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
           {showFriendsOnly ? 'Friends' : 'Online'} — {showFriendsOnly ? displayOnline.length + displayOffline.length : online.length}
         </span>
         <button
           onClick={() => setShowFriendsOnly(v => !v)}
           className={`text-[10px] px-1.5 py-0.5 rounded transition-colors ${showFriendsOnly ? 'bg-[#5865f2]/20 text-[#5865f2]' : 'text-gray-500 hover:text-gray-400'}`}
+          aria-label="Toggle friends filter"
         >
           {showFriendsOnly ? 'All' : 'Friends'}
         </button>
       </div>
 
       {peers.length === 0 ? (
-        <div className="flex items-center justify-center h-48">
+        <div className="flex items-center justify-center h-48" role="status" aria-live="polite" aria-label="Loading members">
           <div className="flex flex-col items-center gap-2">
-            <Spinner size="sm" />
+            <Spinner size="sm" loading />
             <span className="text-[10px] text-gray-500">Loading members...</span>
           </div>
         </div>
-      ) : displayOnline.map(renderMember)}
+      ) : (
+        <div role="list" aria-label="Online members">
+          {displayOnline.map(renderMember)}
+        </div>
+      )}
 
       {displayOffline.length > 0 && (
         <>
-          <div className="px-4 pt-4 pb-1">
+          <div className="px-4 pt-4 pb-1" role="region" aria-label="Offline members">
             <span className="text-[11px] font-bold uppercase tracking-wide text-gray-500">
               Offline — {displayOffline.length}
             </span>
           </div>
-          {displayOffline.map(renderMember)}
+          <div role="list" aria-label="Offline members">
+            {displayOffline.map(renderMember)}
+          </div>
         </>
       )}
 
       {/* DHT Panel */}
-      <div className="mt-auto border-t border-[#1f2023]">
+      <div className="mt-auto border-t border-[#1f2023]" role="region" aria-label="Network information">
         <button
           onClick={() => setDhtCollapsed(v => !v)}
           className="w-full flex items-center gap-1.5 px-4 py-2 hover:bg-[#35373c] transition-colors"
+          aria-expanded={!dhtCollapsed}
+          aria-controls="dht-info"
         >
           {dhtCollapsed ? <ChevronRight size={10} className="text-gray-500" /> : <ChevronDown size={10} className="text-gray-500" />}
           <Activity size={12} className="text-[#5865f2]" />
@@ -159,7 +169,7 @@ function MembersPanel({ peers, myName, myNodeId, myVirtualIp, dhtDetail, friends
         </button>
 
         {!dhtCollapsed && (
-          <div className="px-4 pb-3 space-y-1.5">
+          <div className="px-4 pb-3 space-y-1.5" id="dht-info" role="region" aria-label="DHT information">
             {dhtDetail ? (
               <>
                 <DHTRow icon={<Activity size={11} />} label="Node ID" value={dhtDetail.nodeId.slice(0, 12) + '...'} />

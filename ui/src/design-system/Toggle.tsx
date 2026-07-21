@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, memo } from 'react';
 import { cn } from './cn';
+import { ANIMATION_DURATION } from './tokens';
 
 interface ToggleProps {
-  children: React.ReactNode;
+  children?: React.ReactNode;
   variant?: 'default' | 'inline';
   label?: string;
   onChange?: (value: boolean) => void;
@@ -26,7 +27,7 @@ const Toggle = memo(function Toggle({ children, variant = 'default', label, onCh
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [onChange, enabled]);
 
-  const baseClasses = 'relative inline-flex items-center transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#313338] focus:ring-[#5865f2]';
+  const baseClasses = 'relative inline-flex items-center transition-colors duration-[${ANIMATION_DURATION.normal}] focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[#313338] focus:ring-[#5865f2]';
   
   const variants = {
     default: 'w-10 h-5 rounded-full',
@@ -34,8 +35,8 @@ const Toggle = memo(function Toggle({ children, variant = 'default', label, onCh
   };
 
   const knobVariants = {
-    default: 'w-4 h-4 rounded-full shadow transform transition-transform',
-    inline: 'w-4 h-4 rounded-full shadow transform transition-transform',
+    default: 'w-4 h-4 rounded-full shadow transform transition-transform duration-[${ANIMATION_DURATION.normal}]',
+    inline: 'w-4 h-4 rounded-full shadow transform transition-transform duration-[${ANIMATION_DURATION.normal}]',
   };
 
   return (
@@ -43,7 +44,8 @@ const Toggle = memo(function Toggle({ children, variant = 'default', label, onCh
       ref={buttonRef}
       role="switch"
       aria-checked={enabled}
-      aria-label={label}
+      aria-label={label || 'Toggle switch'}
+      aria-describedby={label ? `${label}-description` : undefined}
       onClick={() => {
         setEnabled((prev) => !prev);
         onChange?.(!enabled);

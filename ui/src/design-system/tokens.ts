@@ -64,3 +64,9 @@ export const SHADOWS = {
   xl: 'shadow-xl',
   '2xl': 'shadow-2xl',
 };
+
+export const ANIMATION_DURATION = {
+  fast: 200,
+  normal: 300,
+  slow: 500,
+};

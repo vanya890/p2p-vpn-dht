@@ -1,6 +1,11 @@
 import { Peer, PeerStatus } from '../types';
 import { Monitor, Server, MoreVertical, Trash2, Ban, Copy, CheckCircle, AlertCircle, Clock, WifiOff } from 'lucide-react';
+<<<<<<< Updated upstream
 import { useState, memo, useCallback, useMemo } from 'react';
+=======
+import { useState } from 'react';
+import { ANIMATION_DURATION } from '../design-system/tokens';
+>>>>>>> Stashed changes
 
 interface Props {
   peers: Peer[];
@@ -40,7 +45,7 @@ const PeerRow = memo(function PeerRow({ peer, onToggle, onDelete }: { peer: Peer
       <td className="px-4 py-3">
         <div className="flex items-center gap-1.5">
           <code className="text-sm text-blue-300 font-mono">{peer.virtualIp}</code>
-          <button onClick={copyIp} className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-white/10">
+          <button onClick={copyIp} className="opacity-0 group-hover:opacity-100 transition-opacity duration-[${ANIMATION_DURATION.fast}ms] p-0.5 rounded hover:bg-white/10">
             {copied ? <CheckCircle size={11} className="text-emerald-400" /> : <Copy size={11} className="text-gray-400" />}
           </button>
         </div>
@@ -61,7 +66,7 @@ const PeerRow = memo(function PeerRow({ peer, onToggle, onDelete }: { peer: Peer
         ) : <span className="text-xs text-gray-600">—</span>}
       </td>
       <td className="px-4 py-3 text-right">
-        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+        <div className="flex items-center justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-[${ANIMATION_DURATION.fast}ms]">
           <button onClick={onToggle} className={`px-2 py-1 rounded text-xs font-medium transition-colors ${peer.status === 'connected' ? 'bg-red-500/10 text-red-400 hover:bg-red-500/20' : 'bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'}`}>
             {peer.status === 'connected' ? <Ban size={11} /> : <CheckCircle size={11} />}
           </button>
@@ -83,7 +88,7 @@ const PeerRow = memo(function PeerRow({ peer, onToggle, onDelete }: { peer: Peer
 
 function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
   return (
-    <div className="flex-1 overflow-auto">
+    <div className="flex-1 overflow-auto" role="region" aria-label="Peer network table">
       {peers.length === 0 ? (
         <div className="flex flex-col items-center justify-center h-48 text-center">
           <WifiOff size={36} className="text-gray-600 mb-3" />
@@ -91,13 +96,13 @@ function PeerTable({ peers, myVirtualIp, onToggle, onDelete }: Props) {
           <p className="text-gray-600 text-xs mt-1">Share the network name and password to invite others</p>
         </div>
       ) : (
-        <table className="w-full">
+        <table className="w-full" role="table" aria-label="Peers table">
           <thead>
             <tr className="border-b border-white/5">
-              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold">Computer</th>
-              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold">Virtual IP</th>
-              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold">Status</th>
-              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold">Latency</th>
+              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold" scope="col">Computer</th>
+              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold" scope="col">Virtual IP</th>
+              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold" scope="col">Status</th>
+              <th className="px-4 py-2 text-left text-[11px] uppercase tracking-widest text-gray-500 font-semibold" scope="col">Latency</th>
               <th className="px-4 py-2" />
             </tr>
           </thead>

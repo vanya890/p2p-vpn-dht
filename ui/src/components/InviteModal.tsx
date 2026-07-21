@@ -19,13 +19,13 @@ function InviteModal({ inviteCode, onClose }: InviteModalProps) {
   }, [inviteCode]);
 
   return (
-    <Modal title="Invite Friends" onClose={onClose}>
-      <div className="w-[440px] bg-[#313338] rounded-xl overflow-hidden">
-        <div className="px-6 py-5 space-y-4">
-          <p className="text-xs text-gray-400">
+    <Modal title="Invite Friends" onClose={onClose} describedBy="invite-modal-title">
+      <div className="w-[440px] bg-[#313338] rounded-xl overflow-hidden" role="dialog" aria-labelledby="invite-modal-title">
+        <div className="px-6 py-5 space-y-4" id="invite-modal-title">
+          <p className="text-xs text-gray-400" role="alert" aria-live="polite">
             Share this code to invite others to your network. They can join using this code.
           </p>
-          <div className="flex items-center gap-2 bg-[#1e1f22] rounded-lg p-3">
+          <div className="flex items-center gap-2 bg-[#1e1f22] rounded-lg p-3" role="group" aria-label="Invite code">
             <input
               readOnly
               value={inviteCode || 'Generating...'}
@@ -41,8 +41,8 @@ function InviteModal({ inviteCode, onClose }: InviteModalProps) {
             </Button>
           </div>
         </div>
-        <div className="h-14 px-6 flex items-center justify-end border-t border-[#1f2023] bg-[#2b2d31] rounded-b-xl">
-          <Button onClick={onClose} variant="secondary" size="sm">Done</Button>
+        <div className="h-14 px-6 flex items-center justify-end border-t border-[#1f2023] bg-[#2b2d31] rounded-b-xl" role="region" aria-label="Invite modal actions">
+          <Button onClick={onClose} variant="secondary" size="sm" aria-label="Close invite modal">Done</Button>
         </div>
       </div>
     </Modal>

@@ -1,4 +1,9 @@
+<<<<<<< Updated upstream
 import { useState, memo, useCallback, useMemo } from 'react';
+=======
+import { useState } from 'react';
+import { ANIMATION_DURATION } from '../design-system/tokens';
+>>>>>>> Stashed changes
 
 interface ServerSidebarProps {
   networks: string[];
@@ -51,28 +56,65 @@ function ServerSidebar({ networks, selected, onSelect, onCreate, onJoin }: Serve
   }, [networks, selected, hovered, handleSelect, handleHover]);
 
   return (
-    <div className="w-[72px] bg-[#1e2024] flex flex-col items-center py-3 gap-2 overflow-y-auto flex-shrink-0">
+    <div className="w-[72px] bg-[#1e2024] flex flex-col items-center py-3 gap-2 overflow-y-auto flex-shrink-0" role="navigation" aria-label="Server network navigation">
       {/* Home / default button */}
       <button
+<<<<<<< Updated upstream
         onClick={() => networks.length > 0 && handleSelect(networks[0])}
         className={`w-12 h-12 rounded-[24px] flex items-center justify-center text-sm font-semibold transition-all duration-200 ${
+=======
+        onClick={() => networks.length > 0 && onSelect(networks[0])}
+        className={`w-12 h-12 rounded-[24px] flex items-center justify-center text-sm font-semibold transition-all duration-[${ANIMATION_DURATION.fast}ms] ${
+>>>>>>> Stashed changes
           selected === '' ? 'bg-[#5865f2] text-white rounded-[16px]' : 'bg-[#313338] text-gray-400 hover:bg-[#5865f2] hover:text-white hover:rounded-[16px]'
         }`}
+        aria-label="Select default network"
       >
         P2P
       </button>
 
       <div className="w-8 h-[2px] bg-[#35363c] rounded-full my-1" />
 
+<<<<<<< Updated upstream
       {networkButtons}
+=======
+      {networks.map(name => {
+        const initial = name.charAt(0).toUpperCase();
+        const isSelected = selected === name;
+        const isHovered = hovered === name;
+        return (
+          <div key={name} className="relative flex items-center">
+            {/* Left indicator bar */}
+            <div
+              className={`absolute left-0 w-1 rounded-r-full bg-white transition-all duration-[${ANIMATION_DURATION.fast}ms] ${
+                isSelected ? 'h-10' : isHovered ? 'h-5' : 'h-0'
+              }`}
+            />
+            <button
+              onClick={() => onSelect(name)}
+              onMouseEnter={() => setHovered(name)}
+              onMouseLeave={() => setHovered(null)}
+              className={`w-12 h-12 flex items-center justify-center text-sm font-bold transition-all duration-[${ANIMATION_DURATION.fast}ms] ${
+                isSelected
+                  ? 'bg-[#5865f2] text-white rounded-[16px]'
+                  : 'bg-[#313338] text-gray-400 hover:bg-[#5865f2] hover:text-white hover:rounded-[16px] rounded-[24px]'
+              }`}
+              aria-label={`Select network ${name}`}
+            >
+              {initial}
+            </button>
+          </div>
+        );
+      })}
+>>>>>>> Stashed changes
 
       <div className="w-8 h-[2px] bg-[#35363c] rounded-full my-1" />
 
       {/* Create button */}
       <button
         onClick={onCreate}
-        className="w-12 h-12 rounded-[24px] bg-[#313338] text-green-500 hover:bg-[#23a55a] hover:text-white hover:rounded-[16px] flex items-center justify-center transition-all duration-200 text-xl font-light"
-        title="Create Network"
+        className="w-12 h-12 rounded-[24px] bg-[#313338] text-green-500 hover:bg-[#23a55a] hover:text-white hover:rounded-[16px] flex items-center justify-center transition-all duration-[${ANIMATION_DURATION.fast}ms] text-xl font-light"
+        aria-label="Create new network"
       >
         +
       </button>
@@ -80,8 +122,8 @@ function ServerSidebar({ networks, selected, onSelect, onCreate, onJoin }: Serve
       {/* Join button */}
       <button
         onClick={onJoin}
-        className="w-12 h-12 rounded-[24px] bg-[#313338] text-green-500 hover:bg-[#23a55a] hover:text-white hover:rounded-[16px] flex items-center justify-center transition-all duration-200"
-        title="Join Network"
+        className="w-12 h-12 rounded-[24px] bg-[#313338] text-green-500 hover:bg-[#23a55a] hover:text-white hover:rounded-[16px] flex items-center justify-center transition-all duration-[${ANIMATION_DURATION.fast}ms]"
+        aria-label="Join network"
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
           <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />

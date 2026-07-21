@@ -33,14 +33,14 @@ function DHTPanel({ nodes: initialNodes }: Props) {
   }, [nodes]);
 
   return (
-    <div className="bg-[#1e2435] border border-white/5 rounded-xl overflow-hidden">
-      <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between">
+    <div className="bg-[#1e2435] border border-white/5 rounded-xl overflow-hidden" role="region" aria-label="DHT routing table">
+      <div className="px-4 py-3 border-b border-white/5 flex items-center justify-between" id="dht-table-title">
         <div className="flex items-center gap-2">
           <Activity size={13} className="text-blue-400" />
-          <span className="text-xs font-semibold text-gray-300 uppercase tracking-wider">DHT Routing Table</span>
-          <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-full">{nodes.length} nodes</span>
+          <span className="text-xs font-semibold text-gray-300 uppercase tracking-wider" aria-label="DHT routing table">DHT Routing Table</span>
+          <span className="text-[10px] bg-blue-500/20 text-blue-300 px-1.5 py-0.5 rounded-full" role="status" aria-live="polite">{nodes.length} nodes</span>
         </div>
-        <button onClick={() => { setRefreshing(true); setTimeout(() => setRefreshing(false), 1200); }} className="p-1 rounded hover:bg-white/10 text-gray-500 hover:text-gray-300 transition-colors">
+        <button onClick={() => { setRefreshing(true); setTimeout(() => setRefreshing(false), 1200); }} className="p-1 rounded hover:bg-white/10 text-gray-500 hover:text-gray-300 transition-colors" aria-label="Refresh DHT table" aria-busy={refreshing}>
           <RefreshCw size={12} className={refreshing ? 'animate-spin' : ''} />
         </button>
       </div>

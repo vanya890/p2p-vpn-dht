@@ -28,11 +28,11 @@ function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
   }, [name, mode, onCreate, onJoin, onClose]);
 
   return (
-    <Modal title={mode === 'create' ? 'Create New Network' : 'Join Network'} onClose={onClose}>
-      <div className="w-full max-w-md bg-[#313338] rounded-xl overflow-hidden">
-        <div className="px-6 py-5 space-y-4">
+    <Modal title={mode === 'create' ? 'Create New Network' : 'Join Network'} onClose={onClose} describedBy="network-modal-title">
+      <div className="w-full max-w-md bg-[#313338] rounded-xl overflow-hidden" role="form" aria-labelledby="network-modal-title">
+        <div className="px-6 py-5 space-y-4" id="network-modal-title">
           {mode === 'join' && (
-            <div className="bg-[#5865f2]/10 border border-[#5865f2]/20 rounded-lg px-4 py-3 flex items-start gap-3">
+            <div className="bg-[#5865f2]/10 border border-[#5865f2]/20 rounded-lg px-4 py-3 flex items-start gap-3" role="alert" aria-live="polite">
               <AlertCircle size={16} className="text-[#5865f2] flex-shrink-0 mt-0.5" />
               <div>
                 <p className="text-xs text-[#5865f2] mb-1">Paste an invite code from a friend. Format:</p>
@@ -68,9 +68,9 @@ function NetworkModal({ mode, onClose, onCreate, onJoin }: Props) {
             </>
           )}
         </div>
-        <div className="h-16 px-6 flex items-center justify-end border-t border-[#1f2023] bg-[#2b2d31] rounded-b-xl gap-3">
-          <Button onClick={onClose} variant="secondary">Cancel</Button>
-          <Button onClick={handleSubmit} disabled={!name.trim() || !!error} variant="primary">
+        <div className="h-16 px-6 flex items-center justify-end border-t border-[#1f2023] bg-[#2b2d31] rounded-b-xl gap-3" role="region" aria-label="Network form actions">
+          <Button onClick={onClose} variant="secondary" aria-label="Cancel network operation">Cancel</Button>
+          <Button onClick={handleSubmit} disabled={!name.trim() || !!error} variant="primary" aria-label={mode === 'create' ? 'Create network' : 'Join network'}>
             {mode === 'create' ? 'Create Network' : 'Join'}
           </Button>
         </div>

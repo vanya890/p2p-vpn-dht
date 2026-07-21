@@ -83,8 +83,8 @@ export function useVoiceChat() {
       iceServers: [
         { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
         { urls: ['turn:global.turn.twilio.com:3478?transport=udp'], 
-          username: process.env.TWILIO_USERNAME, 
-          credential: process.env.TWILIO_CREDENTIAL }
+          username: import.meta.env.VITE_TWILIO_USERNAME ?? '', 
+          credential: import.meta.env.VITE_TWILIO_CREDENTIAL ?? '' }
       ]
     });
 
