@@ -10,6 +10,7 @@ using P2pVpnDht.Dht;
 using P2pVpnDht.Pex;
 using P2pVpnDht.Transport;
 using P2pVpnDht.Tun;
+using P2pVpnDht.Logging;
 
 namespace P2pVpnDht.Core;
 
@@ -674,6 +675,8 @@ public sealed class Node : IAsyncDisposable
     }
 
     public IPEndPoint? ExternalEndpoint => _natTraversal?.ExternalEndpoint;
+    public IPEndPoint? LocalEndpoint => _transport?.LocalEndpoint;
+    public IReadOnlyList<string> GetKnownPeers() => _contactStore.GetContacts().Select(c => c.VirtualIp).ToList();
 
     private void HandleTyping(IPEndPoint remote, byte[] payload)
     {

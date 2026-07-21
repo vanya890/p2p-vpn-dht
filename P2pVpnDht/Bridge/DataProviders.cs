@@ -154,8 +154,8 @@ public sealed class DataProviders
 
     public object GetDmConversations()
     {
-        var conversations = _node.ChannelStore.GetDmConversations(_node.VirtualIp);
-        return new { conversations = conversations.Select(ip => new { ip, name = _node.ContactStore.GetDisplayName("", ip) }) };
+        var conversations = _node.ChannelStore.GetDmConversations();
+        return new { conversations = conversations.Select(kv => new { ip = kv.Key, name = _node.ContactStore.GetDisplayName(kv.Key, kv.Key) }) };
     }
 
     public object GetUnread() => new { unread = _node.ChannelStore.GetAllUnread() };

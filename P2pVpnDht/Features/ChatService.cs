@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
 using P2pVpnDht.Transport;
+using P2pVpnDht.Logging;
 
 namespace P2pVpnDht.Features;
 

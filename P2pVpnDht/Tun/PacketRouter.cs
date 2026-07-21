@@ -25,8 +25,8 @@ public sealed class PacketRouter
         _myNodeId = myNodeId;
         _myIp = myIp;
         _logger = logger;
-        _networkAddress = IpPool.GetNetworkAddress(myIp);
-        _broadcastAddress = IpPool.GetBroadcastAddress(myIp);
+        _networkAddress = GetNetworkAddress(myIp);
+        _broadcastAddress = GetBroadcastAddress(myIp);
     }
 
     /// <summary>
@@ -110,6 +110,20 @@ public sealed class PacketRouter
         {
             return _nodeIdToIp.TryGetValue(Convert.ToHexString(nodeId), out var ip) ? ip : null;
         }
+    }
+
+    private static IPAddress GetNetworkAddress(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        bytes[3] = 0;
+        return new IPAddress(bytes);
+    }
+
+    private static IPAddress GetBroadcastAddress(IPAddress ip)
+    {
+        var bytes = ip.GetAddressBytes();
+        bytes[3] = 255;
+        return new IPAddress(bytes);
     }
 
     private void SendToAllPeers(ReadOnlyMemory<byte> packet)

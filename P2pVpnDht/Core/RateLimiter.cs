@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Microsoft.Extensions.Logging;
 
 namespace P2pVpnDht.Core;
 
@@ -19,6 +20,7 @@ public sealed class RateLimiter : IDisposable
     private readonly int _windowMs;
     private readonly int _cleanupIntervalMs;
     private readonly object _lock = new();
+    private readonly ILogger<RateLimiter>? _logger;
     private bool _disposed;
 
     public RateLimiter(int maxRequestsPerWindow = 100, int windowMs = 1000, int cleanupIntervalMs = 60000)
@@ -26,6 +28,7 @@ public sealed class RateLimiter : IDisposable
         _maxRequests = maxRequestsPerWindow;
         _windowMs = windowMs;
         _cleanupIntervalMs = cleanupIntervalMs;
+        _logger = null;
         _ = Task.Run(CleanupLoopAsync);
     }
 

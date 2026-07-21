@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Windows;
-using P2pVpnDht.Core;
-using P2pVpnDht.ViewModels;
+using Microsoft.Extensions.Logging;
+using System.IO;
 
 namespace P2pVpnDht;
 
@@ -29,6 +29,12 @@ public partial class MainWindow : Window
             MessageBox.Show("Введите имя сети", "Ошибка", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
         }
+
+        var loggerFactory = LoggerFactory.Create(builder =>
+        {
+            builder.AddConsole();
+            builder.SetMinimumLevel(LogLevel.Information);
+        });
 
         try
         {
@@ -93,7 +99,7 @@ public partial class MainWindow : Window
                 BootstrapPeers = new[] { bootstrap }
             };
 
-            _node = new Node(config, _viewModel.Logger);
+            _node = new Node(config, loggerFactory.CreateLogger<Node>());
             await _node.StartAsync();
 
             UpdateStatus(true);

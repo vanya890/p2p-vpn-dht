@@ -65,7 +65,7 @@ public sealed class CipherSession
                 }
                 else
                 {
-                    cipherSpan = stackalloc byte[plaintext.Length];
+                    cipherSpan = plaintext.Length <= 256 ? stackalloc byte[256] : new Span<byte>(new byte[plaintext.Length]);
                 }
                 
                 using var aes = new AesGcm(_sendKey, 16);
@@ -147,7 +147,7 @@ public sealed class CipherSession
                 }
                 else
                 {
-                    plainSpan = stackalloc byte[ciphertext.Length];
+                    plainSpan = ciphertext.Length <= 256 ? stackalloc byte[256] : new Span<byte>(new byte[ciphertext.Length]);
                 }
                 
                 using var aes = new AesGcm(_recvKey, 16);

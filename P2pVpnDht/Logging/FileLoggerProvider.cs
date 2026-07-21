@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
+using System.IO;
 
 namespace P2pVpnDht.Logging;
 
@@ -13,6 +14,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
 {
     private readonly string _logDir;
     private readonly ConcurrentDictionary<string, FileLogger> _loggers = new();
+    private readonly ILogger<FileLoggerProvider>? _logger;
 
     public FileLoggerProvider(string? logDir = null)
     {
@@ -21,6 +23,7 @@ public sealed class FileLoggerProvider : ILoggerProvider
             Constants.AppDataFolder, "logs");
 
         Directory.CreateDirectory(_logDir);
+        _logger = null;
         CleanupOldLogs();
     }
 

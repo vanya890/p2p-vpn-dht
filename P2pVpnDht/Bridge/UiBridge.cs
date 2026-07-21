@@ -30,6 +30,12 @@ public sealed class UiBridge : IDisposable
     private readonly string _authToken;
     private readonly ConcurrentDictionary<string, bool> _authenticatedClients = new();
 
+    private bool IsAuthenticated(HttpListenerRequest request)
+    {
+        var token = request.Headers["Authorization"]?.Replace("Bearer ", "");
+        return !string.IsNullOrEmpty(token) && token == _authToken;
+    }
+
     public UiBridge(Node node, int port, ILogger logger)
     {
         _node = node;
@@ -125,7 +131,7 @@ public sealed class UiBridge : IDisposable
 
     private async Task HandleClientAsync(WebSocket ws, CancellationToken ct)
     {
-        _authenticatedClients[ws.Id.ToString()] = false;
+        _authenticatedClients[ws.GetHashCode().ToString()] = false;
         lock (_clientsLock)
             _clients.Add(ws);
 
@@ -156,7 +162,7 @@ public sealed class UiBridge : IDisposable
         }
         finally
         {
-            _authenticatedClients.TryRemove(ws.Id.ToString(), out _);
+            _authenticatedClients.TryRemove(ws.GetHashCode().ToString(), out _);
             lock (_clientsLock)
                 _clients.Remove(ws);
             try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None); } catch (Exception ex) { _logger.LogWarning(ex, "Failed to close WebSocket"); }
@@ -169,7 +175,7 @@ public sealed class UiBridge : IDisposable
 
         if (path.StartsWith("/api/"))
         {
-            if (!ValidateAuthentication(context.Request))
+            if (context.Request.Url?.AbsolutePath != "/health" && !IsAuthenticated(context.Request))
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
@@ -207,7 +213,7 @@ public sealed class UiBridge : IDisposable
 
         if (File.Exists(fullPath))
         {
-            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
+            if (!IsAuthenticated(context.Request) && !path.StartsWith("/health"))
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
@@ -229,7 +235,7 @@ public sealed class UiBridge : IDisposable
         }
         else
         {
-            if (!ValidateAuthentication(context.Request) && !path.StartsWith("/health"))
+            if (!IsAuthenticated(context.Request) && !path.StartsWith("/health"))
             {
                 context.Response.StatusCode = 401;
                 context.Response.Headers.Add("Access-Control-Allow-Origin", Constants.CorsWildcard);
@@ -272,13 +278,13 @@ public sealed class UiBridge : IDisposable
                 var token = root.TryGetProperty("token", out var t) ? t.GetString() ?? "" : "";
                 if (token == _authToken)
                 {
-                    _authenticatedClients[ws.Id.ToString()] = true;
+                    _authenticatedClients[ws.GetHashCode().ToString()] = true;
                     return JsonSerializer.Serialize(new { ok = true, message = "Authenticated" }, _jsonOptions);
                 }
                 return JsonSerializer.Serialize(new { error = "Invalid token" }, _jsonOptions);
             }
 
-            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.Id.ToString(), false);
+            bool isWebSocketAuthenticated = _authenticatedClients.GetValueOrDefault(ws.GetHashCode().ToString(), false);
             if (!isWebSocketAuthenticated && action != "authenticate")
             {
                 return JsonSerializer.Serialize(new { error = "Unauthorized. Please authenticate first." }, _jsonOptions);
@@ -405,8 +411,14 @@ public sealed class UiBridge : IDisposable
     {
         try
         {
+            var json = JsonSerializer.Serialize(new { error = "Invalid message" }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            var bytes = Encoding.UTF8.GetBytes(json);
             using var timeoutToken = new CancellationTokenSource(Constants.BroadcastWaitTimeoutMs);
-            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
+            foreach (var ws in _clients)
+            {
+                if (ws.State == WebSocketState.Open)
+                    await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, timeoutToken.Token);
+            }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

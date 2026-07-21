@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Logging;
 using P2pVpnDht.Core;
+using System.IO;
 
 namespace P2pVpnDht;
 
@@ -67,7 +68,7 @@ public static class PersistentConfig
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed to load persistent config from {Path}", _path);
+            _logger?.LogError(ex, "Failed to load persistent config from {Path}", path);
         }
 
         return new Config

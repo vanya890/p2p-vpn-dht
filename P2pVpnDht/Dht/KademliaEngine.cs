@@ -29,6 +29,8 @@ public sealed class KademliaEngine
     private const byte MsgFindNode = 0x03;
     private const byte MsgNodes = 0x04;
 
+    private const int MaxMessagesPerPeerPerSecond = 100;
+
     public KademliaEngine(byte[] nodeId, UdpTransport transport, Config config, ILogger logger)
     {
         _nodeId = nodeId;
@@ -231,7 +233,7 @@ public sealed class KademliaEngine
         }
         catch
         {
-            _pendingRequests.Remove(BitConverter.UInt64BigEndian(txid.AsSpan(0, 8)));
+            _pendingRequests.Remove(BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8)));
             return null;
         }
     }
@@ -252,7 +254,7 @@ public sealed class KademliaEngine
         }
         catch
         {
-            _pendingRequests.Remove(BitConverter.UInt64BigEndian(txid.AsSpan(0, 8)));
+            _pendingRequests.Remove(BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8)));
         }
     }
 

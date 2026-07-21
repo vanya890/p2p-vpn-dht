@@ -81,7 +81,7 @@ public sealed class WintunAdapter : IDisposable
                 if (_adapterHandle == IntPtr.Zero)
                 {
                     var error = Marshal.GetLastWin32Error();
-                    _logger.LogWarning(ex: null, "WintunCreateAdapter failed with error {Error}. Running in TUN-less mode.", error);
+                    _logger.LogWarning("WintunCreateAdapter failed with error {Error}. Running in TUN-less mode.", error);
                     return;
                 }
                 _logger.LogInformation("Created new Wintun adapter: {Name}", _adapterName);
@@ -89,12 +89,12 @@ public sealed class WintunAdapter : IDisposable
 
             ConfigureAdapterIp(_adapterName, _ipAddress, _subnetMask);
 
-            uint sessionCapacity = Constants.WintunSessionCapacity;
+            int sessionCapacity = (int)Constants.WintunSessionCapacity;
             _sessionHandle = WintunStartSession(_adapterHandle, sessionCapacity);
             if (_sessionHandle == IntPtr.Zero)
             {
                 var error = Marshal.GetLastWin32Error();
-                _logger.LogError(ex: null, "Failed to start Wintun session (error {Error})", error);
+                _logger.LogError("Failed to start Wintun session (error {Error})", error);
                 WintunCloseAdapter(_adapterHandle);
                 _adapterHandle = IntPtr.Zero;
                 return;
@@ -287,10 +287,12 @@ public sealed class WintunAdapter : IDisposable
         {
             try
             {
-                var len = await ReadPacketAsync(buffer, ct);
+                int len = 0;
+                if (_sessionHandle != IntPtr.Zero)
+                    len = ReadPacket(buffer);
                 if (len > 0)
                 {
-                    OnPacketReceived(buffer.AsSpan(0, len));
+                    OnPacketReceived(buffer.AsMemory(0, len));
                 }
             }
             catch (OperationCanceledException)

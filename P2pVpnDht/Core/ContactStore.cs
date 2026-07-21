@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using System.IO;
+using Microsoft.Extensions.Logging;
 
 namespace P2pVpnDht.Core;
 
@@ -33,6 +35,7 @@ public sealed class ContactStore
     private UserProfile _myProfile;
     private readonly List<Contact> _contacts = new();
     private readonly object _lock = new();
+    private readonly ILogger<ContactStore>? _logger;
     private static readonly string[] AvatarColors = {
         "#5865f2", "#ed4245", "#fee75c", "#57f287", "#eb459e",
         "#f47b67", "#e67e22", "#1abc9c", "#3498db", "#9b59b6"
@@ -46,6 +49,7 @@ public sealed class ContactStore
         Directory.CreateDirectory(dir);
         _path = System.IO.Path.Combine(dir, "contacts.json");
         _myProfile = new UserProfile { NodeId = "unknown", AvatarColor = AvatarColors[0] };
+        _logger = null;
         Load();
     }
 

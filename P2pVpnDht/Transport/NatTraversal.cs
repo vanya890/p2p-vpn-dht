@@ -107,7 +107,7 @@ public sealed class StunClient : IDisposable
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Failed to receive hole punch response from {Target}", target);
+                        _logger.LogDebug(ex, "Failed to receive hole punch response");
             }
 
             await Task.Delay(Constants.HolePunchDelayMs, ct);

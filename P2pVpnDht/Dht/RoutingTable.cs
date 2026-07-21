@@ -80,13 +80,22 @@ public sealed class RoutingTable
             }
         }
 
-        Span<byte> distanceBuffer = stackalloc byte[32];
+        Span<byte> distanceBuffer1 = stackalloc byte[32];
+        Span<byte> distanceBuffer2 = stackalloc byte[32];
+        Span<byte> distanceBuffer3 = stackalloc byte[32];
+        Span<byte> distanceBuffer4 = stackalloc byte[32];
+        
+        for (int i = 0; i < actualCount; i++)
+        {
+            Distance.Xor(targetNodeId, _findNearestBuffer[i].NodeId, distanceBuffer1.Slice(0, 32));
+        }
+        
         Array.Sort(_findNearestBuffer, 0, actualCount, Comparer<NodeRecord>.Create((a, b) =>
         {
-            Distance.Xor(targetNodeId, a.NodeId, distanceBuffer);
-            var distA = distanceBuffer;
-            Distance.Xor(targetNodeId, b.NodeId, distanceBuffer);
-            var distB = distanceBuffer;
+            Distance.Xor(targetNodeId, a.NodeId, distanceBuffer2);
+            var distA = distanceBuffer2;
+            Distance.Xor(targetNodeId, b.NodeId, distanceBuffer3);
+            var distB = distanceBuffer3;
             return Distance.Compare(distA, distB);
         }));
 

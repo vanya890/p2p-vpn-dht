@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.IO;
 
 namespace P2pVpnDht.Logging;
 
