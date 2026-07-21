@@ -80,6 +80,7 @@ export interface LogEntry {
   level: 'debug' | 'info' | 'warn' | 'error';
   message: string;
   source?: string;
+<<<<<<< HEAD
 }
 
 export interface Channel {
@@ -122,3 +123,6 @@ export interface DMSession {
   partnerName: string;
   messages: ChannelMessage[];
 }
+=======
+}
+>>>>>>> ddedbf7c35d313d55f73d591a0c40fcb77a8f4a2

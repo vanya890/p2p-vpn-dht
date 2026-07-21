@@ -47,9 +47,7 @@ export function useAppState() {
   const leaveNetwork = useCallback((networkId: string) => {
     const net = networks.find(n => n.id === networkId);
     setNetworks(prev => prev.filter(n => n.id !== networkId));
-    if (selectedNetworkId === networkId && networks.length > 1) {
-      setSelectedNetworkId(networks.filter(n => n.id !== networkId)[0]?.id ?? '');
-    }
+    if (selectedNetworkId === networkId && networks.length > 1) setSelectedNetworkId(networks.filter(n => n.id !== networkId)[0]?.id ?? '');
     if (net) addLog('info', `Left network "${net.name}"`, 'NETWORK');
   }, [networks, selectedNetworkId, addLog]);
 

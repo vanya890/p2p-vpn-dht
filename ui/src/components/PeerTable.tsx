@@ -27,7 +27,7 @@ function PeerRow({ peer, onToggle, onDelete }: { peer: Peer; onToggle: () => voi
   const s = statusConfig[peer.status];
   const copyIp = () => { navigator.clipboard.writeText(peer.virtualIp); setCopied(true); setTimeout(() => setCopied(false), 1500); };
   return (
-    <tr className="group border-b border-white/5 hover:bg-white/[0.03] transition-colors">
+    <tr className="group border-b border-white/5 hover:bg-white/3 transition-colors">
       <td className="px-4 py-3">
         <div className="flex items-center gap-3">
           <div className="w-7 h-7 rounded-md bg-white/5 flex items-center justify-center"><OsIcon os={peer.os} /></div>
