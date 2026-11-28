@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.IO;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace P2pVpnDht.Core;
 
@@ -12,7 +13,7 @@ public sealed class NetworkStore
     private readonly string _path;
     private List<string> _networks = new();
     private readonly object _lock = new();
-    private readonly ILogger<NetworkStore>? _logger;
+    private readonly ILogger<NetworkStore> _logger;
 
     public NetworkStore()
     {
@@ -21,7 +22,7 @@ public sealed class NetworkStore
             "P2pVpnDht");
         Directory.CreateDirectory(dir);
         _path = Path.Combine(dir, "networks.json");
-        _logger = null;
+        _logger = NullLogger<NetworkStore>.Instance;
         Load();
     }
 

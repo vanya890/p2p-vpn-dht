@@ -20,7 +20,7 @@ public sealed class KBucket
     public KBucket(int k = Constants.DhtKBucketSize, ILogger? logger = null)
     {
         _k = k;
-        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _logger = logger ?? Microsoft.Extensions.Logging.Abstractions.NullLogger<KBucket>.Instance;
     }
 
     public bool AddOrUpdate(NodeRecord record)

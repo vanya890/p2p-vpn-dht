@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.IO;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace P2pVpnDht.Core;
 
@@ -17,7 +18,7 @@ public sealed class RoleStore
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, NetworkRole>> _roles = new();
     private readonly string _path;
     private readonly object _lock = new();
-    private readonly ILogger<RoleStore>? _logger;
+    private readonly ILogger<RoleStore> _logger;
 
     public RoleStore(string? configDir = null)
     {
@@ -26,7 +27,7 @@ public sealed class RoleStore
             Constants.AppDataFolder);
         Directory.CreateDirectory(dir);
         _path = Path.Combine(dir, "roles.json");
-        _logger = null;
+        _logger = NullLogger<RoleStore>.Instance;
         Load();
     }
 

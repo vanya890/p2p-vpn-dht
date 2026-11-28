@@ -41,8 +41,8 @@ public class IntegrationTests
         var config1 = new Config { NetworkName = "diag", UdpPort = port, EnableChat = false, EnableFileSharing = false, EnableNatTraversal = false };
         var config2 = new Config { NetworkName = "diag", UdpPort = 0, BootstrapPeers = new List<string> { $"127.0.0.1:{port}" }, EnableChat = false, EnableFileSharing = false, EnableNatTraversal = false };
 
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
+        var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
         await node1.StartAsync();
         await node2.StartAsync();
 
@@ -78,8 +78,8 @@ public class IntegrationTests
         var factory = CreateLoggerFactory();
         var config = new Config { NetworkName = "test-net", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
 
-        var node1 = new Node(config, factory.CreateLogger<Node>());
-        var node2 = new Node(config, factory.CreateLogger<Node>());
+        var node1 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -100,8 +100,8 @@ public class IntegrationTests
         var factory = CreateLoggerFactory();
         var config = new Config { NetworkName = "crypto-test", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
 
-        var node1 = new Node(config, factory.CreateLogger<Node>());
-        var node2 = new Node(config, factory.CreateLogger<Node>());
+        var node1 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -163,8 +163,8 @@ public class IntegrationTests
             EnableNatTraversal = false
         };
 
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
+        var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -221,8 +221,8 @@ public class IntegrationTests
             EnableNatTraversal = false
         };
 
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
+        var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -290,8 +290,8 @@ public class IntegrationTests
             EnableFileSharing = false
         };
 
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
+        var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -327,8 +327,8 @@ public class IntegrationTests
             EnableFileSharing = false
         };
 
-        var node1 = new Node(config1, factory.CreateLogger<Node>());
-        var node2 = new Node(config2, factory.CreateLogger<Node>());
+        var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -369,8 +369,8 @@ public class IntegrationTests
                 EnableFileSharing = true
             };
 
-            var node1 = new Node(config1, factory.CreateLogger<Node>());
-            var node2 = new Node(config2, factory.CreateLogger<Node>());
+            var node1 = new Node(config1, factory.CreateLogger<Node>(), enableTunAdapter: false);
+            var node2 = new Node(config2, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
             await node1.StartAsync();
             await node2.StartAsync();
@@ -406,8 +406,8 @@ public class IntegrationTests
         var factory = CreateLoggerFactory();
         var config = new Config { NetworkName = "dht-test", UdpPort = 0, EnableChat = false, EnableFileSharing = false };
 
-        var node1 = new Node(config, factory.CreateLogger<Node>());
-        var node2 = new Node(config, factory.CreateLogger<Node>());
+        var node1 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        var node2 = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
 
         await node1.StartAsync();
         await node2.StartAsync();
@@ -459,7 +459,7 @@ public class IntegrationTests
         var nodes = new List<Node>();
         for (int i = 0; i < 5; i++)
         {
-            var node = new Node(config, factory.CreateLogger<Node>());
+            var node = new Node(config, factory.CreateLogger<Node>(), enableTunAdapter: false);
             await node.StartAsync();
             nodes.Add(node);
             Assert.StartsWith("10.", node.VirtualIp);

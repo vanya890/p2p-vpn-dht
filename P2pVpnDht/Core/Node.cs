@@ -43,6 +43,9 @@ public sealed class Node : IAsyncDisposable
     private LanDiscovery? _lanDiscovery;
 
     private WintunAdapter? _tun;
+    private Task? _tunStartTask;
+    private readonly bool _enableTunAdapter;
+    private int _stopStarted;
     private Task? _dhtRefreshTask;
     private Task? _pexBroadcastTask;
     private Task? _connectionMaintenanceTask;
@@ -90,9 +93,10 @@ public sealed class Node : IAsyncDisposable
     /// </summary>
     public Func<string, object, ValueTask>? BroadcastEvent { get; set; }
 
-    public Node(Config config, ILogger<Node> logger)
+    public Node(Config config, ILogger<Node> logger, bool enableTunAdapter = true)
     {
         _config = config;
+        _enableTunAdapter = enableTunAdapter;
         _logger = logger;
         _startedAt = DateTime.UtcNow;
 
@@ -191,17 +195,24 @@ public sealed class Node : IAsyncDisposable
             _logger.LogWarning("No bootstrap peers configured. Using LAN discovery only. To connect to remote peers, add --bootstrap <ip:port>.");
         }
 
-        _ = Task.Run(async () =>
+        if (_enableTunAdapter)
         {
-            try
+            _tunStartTask = Task.Run(async () =>
             {
-                await StartTunAdapter();
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "TUN adapter start failed");
-            }
-        }, ct);
+                try
+                {
+                    await StartTunAdapter();
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "TUN adapter start failed");
+                }
+            }, _cts.Token);
+        }
+        else
+        {
+            _logger.LogInformation("TUN adapter disabled for headless operation");
+        }
 
         if (_config.EnableChat)
         {
@@ -266,11 +277,26 @@ public sealed class Node : IAsyncDisposable
 
     public async Task StopAsync()
     {
+        if (Interlocked.Exchange(ref _stopStarted, 1) != 0)
+            return;
+
         _logger.LogInformation("Stopping node...");
         _cts.Cancel();
 
+        // Wait for adapter creation to finish before disposing its native handles.
+        await ObserveShutdownTaskAsync(_tunStartTask, "TUN startup");
+
         if (_tun != null)
-            await _tun.StopAsync();
+        {
+            try
+            {
+                await _tun.StopAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to stop TUN adapter cleanly");
+            }
+        }
 
         _transport.Dispose();
         _natTraversal?.Dispose();
@@ -283,12 +309,30 @@ public sealed class Node : IAsyncDisposable
             _connections.Clear();
         }
 
-        if (_connectionMaintenanceTask != null)
-            await _connectionMaintenanceTask;
-        if (_networkDiscoveryTask != null)
-            await _networkDiscoveryTask;
-        if (_qosMonitorTask != null)
-            await _qosMonitorTask;
+        await ObserveShutdownTaskAsync(_dhtRefreshTask, "DHT refresh");
+        await ObserveShutdownTaskAsync(_pexBroadcastTask, "PEX broadcast");
+        await ObserveShutdownTaskAsync(_connectionMaintenanceTask, "connection maintenance");
+        await ObserveShutdownTaskAsync(_networkDiscoveryTask, "network discovery");
+        await ObserveShutdownTaskAsync(_qosMonitorTask, "QoS monitor");
+    }
+
+    private async Task ObserveShutdownTaskAsync(Task? task, string operation)
+    {
+        if (task == null)
+            return;
+
+        try
+        {
+            await task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (_cts.IsCancellationRequested)
+        {
+            // Expected when the node is stopped.
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Background operation {Operation} ended with an error", operation);
+        }
     }
 
     public async Task JoinNetworkAsync(string networkName, CancellationToken ct = default)
@@ -783,13 +827,10 @@ public sealed class Node : IAsyncDisposable
         {
             try
             {
+                // Advertise only reachable peer records learned from the DHT.
+                // A loopback endpoint is local to this process and must never be
+                // published as this node's Internet-facing candidate.
                 var knownPeers = _dht.GetKnownPeers().ToList();
-                knownPeers.Add(new NodeRecord
-                {
-                    NodeId = _nodeId,
-                    Endpoint = new IPEndPoint(IPAddress.Loopback, _config.UdpPort),
-                    PublicKey = _keys.PublicKey
-                });
                 await _pex.BroadcastAsync(knownPeers, _cts.Token);
                 await Task.Delay(TimeSpan.FromSeconds(_config.PexIntervalSec), _cts.Token);
             }

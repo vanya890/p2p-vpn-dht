@@ -77,7 +77,7 @@ public sealed class KademliaEngine
         var txid = new ArraySegment<byte>(payload, 1, 16);
         var senderNodeId = new ArraySegment<byte>(payload, 17, 32);
 
-        var hasRealId = senderNodeId.Array!.Any(b => b != 0);
+        var hasRealId = senderNodeId.Any(b => b != 0);
 
 #if DEBUG
         if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
@@ -196,14 +196,19 @@ public sealed class KademliaEngine
     private async Task HandleFindNodeAsync(IPEndPoint remote, ReadOnlyMemory<byte> txid, ReadOnlyMemory<byte> targetNodeId)
     {
         var nearest = _table.FindNearest(targetNodeId.ToArray(), Constants.DhtKBucketSize);
-        var payload = SerializeNodeList(nearest);
+        var payload = DhtWireCodec.SerializeNodeList(nearest);
         var response = BuildMessage(MsgNodes, txid, _nodeId, payload);
         await _transport.SendAsync(remote, response);
     }
 
     private void HandleNodes(ReadOnlyMemory<byte> txid, ReadOnlyMemory<byte> payload)
     {
-        var nodes = DeserializeNodeList(payload);
+        if (!DhtWireCodec.TryDeserializeNodeList(payload.Span, out var nodes))
+        {
+            _logger.LogWarning("Rejected malformed DHT NODES payload from {Peer}", "remote");
+            return;
+        }
+
         foreach (var node in nodes)
             _table.AddOrUpdate(node);
 
@@ -223,19 +228,22 @@ public sealed class KademliaEngine
         var txid = GenerateTransactionId();
         var msg = BuildMessage(MsgPing, txid, _nodeId, Array.Empty<byte>());
         var tcs = RegisterPending(txid);
-        await _transport.SendAsync(target, msg);
-
-        using var timeoutCts = new CancellationTokenSource(_config.DhtTimeoutMs);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
         try
         {
+            await _transport.SendAsync(target, msg, ct);
+
+            using var timeoutCts = new CancellationTokenSource(_config.DhtTimeoutMs);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
             return await tcs.Task.WaitAsync(linkedCts.Token);
         }
-        catch
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _pendingRequests.Remove(BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8)));
             return null;
+        }
+        finally
+        {
+            RemovePending(txid, tcs);
         }
     }
 
@@ -244,18 +252,22 @@ public sealed class KademliaEngine
         var txid = GenerateTransactionId();
         var msg = BuildMessage(MsgFindNode, txid, _nodeId, targetNodeId);
         var tcs = RegisterPending(txid);
-        await _transport.SendAsync(target, msg);
-
-        using var timeoutCts = new CancellationTokenSource(_config.DhtTimeoutMs);
-        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
 
         try
         {
+            await _transport.SendAsync(target, msg, ct);
+
+            using var timeoutCts = new CancellationTokenSource(_config.DhtTimeoutMs);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
             await tcs.Task.WaitAsync(linkedCts.Token);
         }
-        catch
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            _pendingRequests.Remove(BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8)));
+            // A timed-out lookup is not fatal; the routing table remains available.
+        }
+        finally
+        {
+            RemovePending(txid, tcs);
         }
     }
 
@@ -270,7 +282,7 @@ public sealed class KademliaEngine
 
     private TaskCompletionSource<byte[]> RegisterPending(byte[] txid)
     {
-        var tcs = new TaskCompletionSource<byte[]>();
+        var tcs = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_pendingLock)
         {
             var key = BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8));
@@ -279,60 +291,26 @@ public sealed class KademliaEngine
         return tcs;
     }
 
+    private void RemovePending(byte[] txid, TaskCompletionSource<byte[]> expected)
+    {
+        var key = BinaryPrimitives.ReadUInt64BigEndian(txid.AsSpan(0, 8));
+        lock (_pendingLock)
+        {
+            if (_pendingRequests.TryGetValue(key, out var current) && ReferenceEquals(current, expected))
+                _pendingRequests.Remove(key);
+        }
+    }
+
     private static byte[] BuildMessage(byte msgType, ReadOnlyMemory<byte> txid, byte[] senderNodeId, ReadOnlyMemory<byte> payload)
     {
-        var result = new byte[1 + 16 + 32 + payload.Length];
-        result[0] = msgType;
-        txid.CopyTo(result.AsMemory(1));
-        senderNodeId.CopyTo(result.AsMemory(17));
-        payload.CopyTo(result.AsMemory(49));
+        // Every DHT datagram must first pass Node's outer message dispatcher.
+        // The inner DHT operation code follows as a separate byte.
+        var result = new byte[1 + 1 + 16 + 32 + payload.Length];
+        result[0] = Constants.MsgDht;
+        result[1] = msgType;
+        txid.CopyTo(result.AsMemory(2));
+        senderNodeId.CopyTo(result.AsMemory(18));
+        payload.CopyTo(result.AsMemory(50));
         return result;
-    }
-
-    private static byte[] SerializeNodeList(IReadOnlyList<NodeRecord> nodes)
-    {
-        using var ms = new MemoryStream();
-        using var bw = new BinaryWriter(ms);
-        bw.Write((ushort)nodes.Count);
-        foreach (var n in nodes)
-        {
-            bw.Write(n.NodeId);
-            var ipBytes = n.Endpoint.Address.GetAddressBytes();
-            if (ipBytes.Length == 4)
-            {
-                bw.Write(ipBytes);
-                bw.Write(new byte[12]);
-            }
-            else
-            {
-                bw.Write(ipBytes);
-            }
-            bw.Write((ushort)n.Endpoint.Port);
-        }
-        return ms.ToArray();
-    }
-
-    private static IReadOnlyList<NodeRecord> DeserializeNodeList(ReadOnlyMemory<byte> data)
-    {
-        var list = new List<NodeRecord>();
-        var span = data.Span;
-        if (span.Length < 2) return list;
-
-        var count = BinaryPrimitives.ReadUInt16BigEndian(span);
-        var offset = 2;
-        const int entrySize = 32 + 16 + 2;
-
-        for (int i = 0; i < count && offset + entrySize <= span.Length; i++)
-        {
-            var nodeId = span.Slice(offset, 32).ToArray();
-            offset += 32;
-            var ipBytes = span.Slice(offset, 16).ToArray();
-            offset += 16;
-            var ip = new IPAddress(ipBytes);
-            var port = BinaryPrimitives.ReadUInt16BigEndian(span.Slice(offset, 2));
-            offset += 2;
-            list.Add(new NodeRecord { NodeId = nodeId, Endpoint = new IPEndPoint(ip, port) });
-        }
-        return list;
     }
 }
