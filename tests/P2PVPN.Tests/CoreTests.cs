@@ -10,6 +10,7 @@ using P2pVpnDht.Core;
 using P2pVpnDht.Crypto;
 using P2pVpnDht.Dht;
 using P2pVpnDht.Features;
+using P2pVpnDht.Pex;
 using P2pVpnDht.Tun;
 
 namespace P2pVpnDht.Tests;
@@ -881,5 +882,87 @@ public class RoutingTableRegressionTests
             NodeId = nodeId,
             Endpoint = new IPEndPoint(IPAddress.Loopback, port)
         };
+    }
+}
+
+
+public class PexWireCodecTests
+{
+    [Fact]
+    public void SerializeAndDeserialize_RoundTripsIpv4Ipv6AndValidatedPublicKey()
+    {
+        var keyPair = KeyPair.Generate();
+        var ipv4Peer = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = SHA256.HashData(keyPair.PublicKey),
+            Endpoint = new IPEndPoint(IPAddress.Parse("192.0.2.20"), 45678),
+            PublicKey = keyPair.PublicKey
+        };
+        var ipv6Peer = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = SHA256.HashData(Encoding.UTF8.GetBytes("ipv6 peer identity")),
+            Endpoint = new IPEndPoint(IPAddress.Parse("2001:db8:0:0:0:0:0:0"), 54321)
+        };
+
+        var payload = PexWireCodec.SerializePeerList(new[] { ipv4Peer, ipv6Peer });
+
+        Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(payload));
+        Assert.True(PexWireCodec.TryDeserializePeerList(payload, out var decoded));
+        Assert.Equal(2, decoded.Count);
+        Assert.Equal(ipv4Peer.NodeId, decoded[0].NodeId);
+        Assert.Equal(ipv4Peer.Endpoint, decoded[0].Endpoint);
+        Assert.Equal(ipv4Peer.PublicKey, decoded[0].PublicKey);
+        Assert.Equal(ipv6Peer.NodeId, decoded[1].NodeId);
+        Assert.Equal(ipv6Peer.Endpoint, decoded[1].Endpoint);
+        Assert.Null(decoded[1].PublicKey);
+    }
+
+    [Fact]
+    public void TryDeserializePeerList_RejectsMalformedPayload()
+    {
+        var keyPair = KeyPair.Generate();
+        var peer = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = SHA256.HashData(keyPair.PublicKey),
+            Endpoint = new IPEndPoint(IPAddress.Loopback, 45679),
+            PublicKey = keyPair.PublicKey
+        };
+        var payload = PexWireCodec.SerializePeerList(new[] { peer });
+
+        Assert.False(PexWireCodec.TryDeserializePeerList(payload.AsSpan(0, payload.Length - 1), out _));
+
+        var invalidKeyFlag = payload.ToArray();
+        invalidKeyFlag[2 + PexWireCodec.NodeIdLength + PexWireCodec.AddressLength + 2 + 4] = 2;
+        Assert.False(PexWireCodec.TryDeserializePeerList(invalidKeyFlag, out _));
+
+        var withTrailingData = payload.Concat(new byte[] { 0xAA }).ToArray();
+        Assert.False(PexWireCodec.TryDeserializePeerList(withTrailingData, out _));
+    }
+
+    [Fact]
+    public async Task BroadcastAsync_AddsPexPacketTypeAndSendsPayload()
+    {
+        using var receiver = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        using var transport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+
+        var ownNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("local node"));
+        var remoteKey = KeyPair.Generate();
+        var remotePeer = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = SHA256.HashData(remoteKey.PublicKey),
+            Endpoint = new IPEndPoint(IPAddress.Loopback, ((IPEndPoint)receiver.Client.LocalEndPoint!).Port),
+            PublicKey = remoteKey.PublicKey
+        };
+
+        var manager = new PexManager(ownNodeId, transport, NullLogger<PexManager>.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        await manager.BroadcastAsync(new[] { remotePeer }, timeout.Token);
+        var received = await receiver.ReceiveAsync(timeout.Token);
+
+        Assert.Equal(Constants.MsgPex, received.Buffer[0]);
+        Assert.True(PexWireCodec.TryDeserializePeerList(received.Buffer.AsSpan(1), out var decoded));
+        Assert.Single(decoded);
+        Assert.Equal(remotePeer.NodeId, decoded[0].NodeId);
     }
 }
