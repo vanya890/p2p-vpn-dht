@@ -129,6 +129,7 @@ Each entry:
 | Field | Size | Description |
 |-------|------|-------------|
 | `outerType` | 1 byte | `0x02`, routes the datagram to the PEX handler |
+| `networkId` | 32 bytes | SHA-256 of the exact UTF-8 bytes of the configured network name |
 | `count` | 2 bytes | Big-endian entry count, maximum 512 |
 | `nodeId` | 32 bytes | Non-zero peer NodeID |
 | `address` | 16 bytes | IPv4-mapped IPv6 representation or native IPv6 address |

@@ -34,7 +34,7 @@ These changes repair request lifecycle and identity bookkeeping only. They do no
 - [x] Include NetworkId in DHT requests/responses and reject foreign-network packets before routing-table updates.
 - [x] Include NetworkId in PEX announcements and reject foreign-network peer records before discovery callbacks.
 - [x] Remove unreachable bootstrap placeholders when a foreign-network peer does not answer the scoped PING.
-- [x] Add UDP-level DHT and PEX regression tests for cross-network isolation.
+- [x] Add a real UDP-level DHT regression test and PEX codec/manager regression test for cross-network isolation.
 
 NetworkId is a public partition identifier, not authentication. A participant who knows the name can still join or spoof messages. Stable virtual IP assignment and authenticated membership remain open.
 
