@@ -1,0 +1,67 @@
+name: Windows CI
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+      - "ci/**"
+      - "fix/**"
+      - "feature/**"
+  pull_request:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, test, and UI build
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Restore .NET dependencies
+        run: dotnet restore P2pVpnDht.sln
+
+      - name: Build .NET solution
+        run: dotnet build P2pVpnDht.sln --configuration Release --no-restore
+
+      - name: Run .NET tests
+        run: dotnet test P2pVpnDht.sln --configuration Release --no-build --logger "trx;LogFileName=p2pvpn-tests.trx"
+
+      - name: Install frontend dependencies
+        working-directory: ui
+        run: npm install --no-audit --no-fund
+
+      - name: Build frontend
+        working-directory: ui
+        run: npm run build
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-results
+          path: "**/TestResults/**/*.trx"
+          if-no-files-found: ignore
