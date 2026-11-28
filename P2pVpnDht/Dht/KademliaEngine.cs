@@ -77,7 +77,7 @@ public sealed class KademliaEngine
         var txid = new ArraySegment<byte>(payload, 1, 16);
         var senderNodeId = new ArraySegment<byte>(payload, 17, 32);
 
-        var hasRealId = senderNodeId.Array!.Any(b => b != 0);
+        var hasRealId = senderNodeId.Any(b => b != 0);
 
 #if DEBUG
         if (Environment.GetEnvironmentVariable("P2PVPN_DHT_DEBUG") == "1")
