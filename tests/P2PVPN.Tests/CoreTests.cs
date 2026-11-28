@@ -621,6 +621,27 @@ public class CipherSessionSlidingWindowTests
     }
 
     [Fact]
+    public void Decrypt_DoesNotAdvanceReplayWindowForUnauthenticatedPacket()
+    {
+        var key1 = new byte[32];
+        var key2 = new byte[32];
+        RandomNumberGenerator.Fill(key1);
+        RandomNumberGenerator.Fill(key2);
+
+        var sender = new CipherSession(key1, key2);
+        var receiver = new CipherSession(key2, key1);
+
+        var validPacket = sender.Encrypt(new byte[] { 0x42 });
+        var forgedPacket = validPacket.ToArray();
+        const ulong forgedSequence = 100_000;
+        BinaryPrimitives.WriteUInt64BigEndian(forgedPacket.AsSpan(0, 8), forgedSequence);
+        BinaryPrimitives.WriteUInt64BigEndian(forgedPacket.AsSpan(8, 8), forgedSequence);
+
+        Assert.Throws<CryptographicException>(() => receiver.Decrypt(forgedPacket));
+        Assert.Equal(new byte[] { 0x42 }, receiver.Decrypt(validPacket));
+    }
+
+    [Fact]
     public void Decrypt_RejectsPacketTooOld()
     {
         var key1 = new byte[32];
