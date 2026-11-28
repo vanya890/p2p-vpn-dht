@@ -13,6 +13,7 @@ namespace P2pVpnDht.Pex;
 public sealed class PexManager
 {
     private readonly byte[] _nodeId;
+    private readonly byte[] _networkId;
     private readonly UdpTransport _transport;
     private readonly ILogger _logger;
     private const int MaxTrackedPeers = 4096;
@@ -22,22 +23,26 @@ public sealed class PexManager
 
     public Action<NodeRecord>? OnPeerDiscovered { get; set; }
 
-    public PexManager(byte[] nodeId, UdpTransport transport, ILogger logger)
+    public PexManager(byte[] nodeId, byte[] networkId, UdpTransport transport, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(nodeId);
+        ArgumentNullException.ThrowIfNull(networkId);
         if (nodeId.Length != 32)
             throw new ArgumentException("NodeID must be 32 bytes.", nameof(nodeId));
+        if (networkId.Length != PexWireCodec.NetworkIdLength || networkId.All(value => value == 0))
+            throw new ArgumentException("NetworkId must be a non-zero 32-byte SHA-256 digest.", nameof(networkId));
 
         _nodeId = nodeId.ToArray();
+        _networkId = networkId.ToArray();
         _transport = transport;
         _logger = logger;
     }
 
     public Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
     {
-        if (!PexWireCodec.TryDeserializePeerList(payload, out var peers))
+        if (!PexWireCodec.TryDeserializePeerList(payload, _networkId, out var peers))
         {
-            _logger.LogWarning("Rejected malformed PEX payload from {Peer}", remote);
+            _logger.LogDebug("Ignored malformed or foreign-network PEX payload from {Peer}", remote);
             return Task.CompletedTask;
         }
 
@@ -125,7 +130,7 @@ public sealed class PexManager
         if (destinations.Length == 0)
             return;
 
-        var payload = PexWireCodec.SerializePeerList(peers);
+        var payload = PexWireCodec.SerializePeerList(peers, _networkId);
         var packet = new byte[1 + payload.Length];
         packet[0] = Constants.MsgPex;
         payload.CopyTo(packet, 1);

@@ -37,10 +37,10 @@ The DHT payload wraps Kademlia-specific message types.
 The complete UDP datagram includes the outer message type:
 
 ```
-[outerType:1 = 0x01][dhtMsgType:1][txid:16][senderNodeId:32][dhtPayload:var]
+[outerType:1 = 0x01][dhtMsgType:1][txid:16][senderNodeId:32][networkId:32][dhtPayload:var]
 ```
 
-The `KademliaEngine` builds both the outer `0x01` discriminator and the inner operation code. The receiver removes the outer byte before passing the remaining payload to the DHT engine.
+The `KademliaEngine` builds both the outer `0x01` discriminator and the inner operation code. The receiver removes the outer byte before passing the remaining payload to the DHT engine. A node rejects a packet whose `networkId` does not match before adding the sender to its routing table or processing the transaction.
 
 | Field | Size | Description |
 |-------|------|-------------|
@@ -48,6 +48,7 @@ The `KademliaEngine` builds both the outer `0x01` discriminator and the inner op
 | `dhtMsgType` | 1 byte | DHT operation code (see below) |
 | `txid` | 16 bytes | Opaque transaction correlation token |
 | `senderNodeId` | 32 bytes | SHA-256 hash of the node's long-term public key |
+| `networkId` | 32 bytes | SHA-256 of the exact UTF-8 bytes of the configured network name |
 | `dhtPayload` | var | Message-type-specific data |
 
 ### DHT Sub-Types
@@ -117,7 +118,7 @@ Peer Exchange broadcasts the full list of known peers.
 The complete UDP datagram is:
 
 ```
-[outerType:1 = 0x02][count:2 BE][entries...]
+[outerType:1 = 0x02][networkId:32][count:2 BE][entries...]
 ```
 
 Each entry:
@@ -137,6 +138,18 @@ Each entry:
 | `publicKey` | 64 bytes, optional | Included only when `SHA256(publicKey) == nodeId` |
 
 The fixed portion of an entry is 55 bytes; an entry with a public key is 119 bytes. The decoder rejects unknown flags, invalid identity/key pairs, zero endpoints, truncated entries, and trailing data.
+
+---
+
+The `networkId` is SHA-256 of the exact UTF-8 bytes of the configured network name. A PEX decoder rejects announcements for another network before learning any peer records.
+
+## Network partition identifier
+
+Both DHT and PEX carry a 32-byte `networkId = SHA256(UTF8(NetworkName))`. The current implementation hashes the exact configured string, so names are case-sensitive and whitespace-sensitive. All peers in one logical network must use the same name bytes and the same wire revision.
+
+This value is a **public partition identifier**, not a password, secret, signature, or proof of authorization. It prevents accidental mixing of DHT/PEX records from differently named networks; it does not stop someone who knows the network name from joining or spoofing a NodeID. Authenticated network membership remains a separate release blocker.
+
+The DHT and PEX layouts in this revision are not compatible with older clients that do not carry the 32-byte NetworkId. Upgrade all peers in a network together.
 
 ---
 
