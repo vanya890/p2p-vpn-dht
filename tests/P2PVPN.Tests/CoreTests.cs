@@ -746,3 +746,119 @@ public class FileSharingOutOfOrderTests
         }
     }
 }
+
+
+public class DhtWireCodecTests
+{
+    [Fact]
+    public void SerializeAndDeserialize_RoundTripsIpv4AndIpv6Endpoints()
+    {
+        var ipv4 = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = CreateNodeId(0x11),
+            Endpoint = new IPEndPoint(IPAddress.Parse("192.0.2.10"), 9876)
+        };
+        var ipv6 = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = CreateNodeId(0x22),
+            Endpoint = new IPEndPoint(IPAddress.Parse("2001:db8::1234"), 54321)
+        };
+
+        var payload = DhtWireCodec.SerializeNodeList(new[] { ipv4, ipv6 });
+
+        Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(payload));
+        Assert.Equal(0x26, payload[2 + 32 + 16]);
+        Assert.Equal(0x94, payload[2 + 32 + 17]);
+        Assert.True(DhtWireCodec.TryDeserializeNodeList(payload, out var decoded));
+        Assert.Equal(2, decoded.Count);
+        Assert.Equal(ipv4.NodeId, decoded[0].NodeId);
+        Assert.Equal(ipv4.Endpoint, decoded[0].Endpoint);
+        Assert.Equal(ipv6.NodeId, decoded[1].NodeId);
+        Assert.Equal(ipv6.Endpoint, decoded[1].Endpoint);
+    }
+
+    [Fact]
+    public void TryDeserializeNodeList_RejectsTruncatedAndTrailingData()
+    {
+        var record = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = CreateNodeId(0x33),
+            Endpoint = new IPEndPoint(IPAddress.Loopback, 9876)
+        };
+        var payload = DhtWireCodec.SerializeNodeList(new[] { record });
+
+        Assert.False(DhtWireCodec.TryDeserializeNodeList(payload.AsSpan(0, payload.Length - 1), out _));
+
+        var withTrailingData = payload.Concat(new byte[] { 0xFF }).ToArray();
+        Assert.False(DhtWireCodec.TryDeserializeNodeList(withTrailingData, out _));
+    }
+
+    [Fact]
+    public void SerializeNodeList_DoesNotAdvertiseUnknownBootstrapIdentity()
+    {
+        var placeholder = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = new byte[32],
+            Endpoint = new IPEndPoint(IPAddress.Loopback, 9876)
+        };
+
+        var payload = DhtWireCodec.SerializeNodeList(new[] { placeholder });
+
+        Assert.Equal(0, BinaryPrimitives.ReadUInt16BigEndian(payload));
+        Assert.Equal(DhtWireCodec.HeaderLength, payload.Length);
+    }
+
+    private static byte[] CreateNodeId(byte firstByte)
+    {
+        var nodeId = new byte[32];
+        nodeId[0] = firstByte;
+        nodeId[31] = (byte)(firstByte ^ 0xA5);
+        return nodeId;
+    }
+}
+
+public class RoutingTableRegressionTests
+{
+    [Fact]
+    public void FindNearest_SortsByXorDistanceToRequestedTarget()
+    {
+        var table = new RoutingTable(new byte[32], logger: NullLogger<RoutingTable>.Instance);
+        var far = CreateRecord(0x01, 21001);
+        var middle = CreateRecord(0x40, 21002);
+        var near = CreateRecord(0x80, 21003);
+
+        Assert.True(table.AddOrUpdate(far));
+        Assert.True(table.AddOrUpdate(middle));
+        Assert.True(table.AddOrUpdate(near));
+
+        var target = new byte[32];
+        target[0] = 0xFF;
+        var result = table.FindNearest(target, 3);
+
+        Assert.Equal(new[] { near.NodeId, middle.NodeId, far.NodeId }, result.Select(record => record.NodeId));
+    }
+
+    [Fact]
+    public void AddOrUpdate_ExpandsNearBucketWithoutRequiringLogger()
+    {
+        var table = new RoutingTable(new byte[32], k: 1);
+        var first = CreateRecord(0x81, 21101);
+        var second = CreateRecord(0x82, 21102);
+
+        Assert.True(table.AddOrUpdate(first));
+        Assert.True(table.AddOrUpdate(second));
+        Assert.Equal(2, table.TotalCount);
+    }
+
+    private static P2pVpnDht.Dht.NodeRecord CreateRecord(byte firstByte, int port)
+    {
+        var nodeId = new byte[32];
+        nodeId[0] = firstByte;
+        nodeId[31] = (byte)(firstByte ^ 0x5A);
+        return new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = nodeId,
+            Endpoint = new IPEndPoint(IPAddress.Loopback, port)
+        };
+    }
+}
