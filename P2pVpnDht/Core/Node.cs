@@ -827,13 +827,10 @@ public sealed class Node : IAsyncDisposable
         {
             try
             {
+                // Advertise only reachable peer records learned from the DHT.
+                // A loopback endpoint is local to this process and must never be
+                // published as this node's Internet-facing candidate.
                 var knownPeers = _dht.GetKnownPeers().ToList();
-                knownPeers.Add(new NodeRecord
-                {
-                    NodeId = _nodeId,
-                    Endpoint = new IPEndPoint(IPAddress.Loopback, _config.UdpPort),
-                    PublicKey = _keys.PublicKey
-                });
                 await _pex.BroadcastAsync(knownPeers, _cts.Token);
                 await Task.Delay(TimeSpan.FromSeconds(_config.PexIntervalSec), _cts.Token);
             }
