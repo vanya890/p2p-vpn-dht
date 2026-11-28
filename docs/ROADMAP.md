@@ -19,9 +19,18 @@ PR #4 completes the first protocol-correctness slice. The latest Windows CI run 
 - [x] Add a headless node mode for tests and await startup/background tasks during shutdown.
 - [x] Add Windows CI for .NET build/tests and frontend production build; update actions to Node 24-compatible pinned revisions.
 
+### Handshake lifecycle completed in PR #5
+- [x] Track pending handshakes per endpoint with a random correlation ID; accept only the matching response.
+- [x] Wait for the response with a bounded timeout rather than clearing state immediately after UDP send.
+- [x] Select one initiator deterministically using NodeID ordering; reject competing initiations.
+- [x] Bind session storage to the discovered DHT NodeID instead of hashing an ephemeral ECDH key as if it were peer identity.
+- [x] Cancel pending handshake requests during node shutdown and dispose ephemeral ECDH state.
+- [x] Add a three-node test that starts two handshakes concurrently from one initiator.
+
+These changes repair request lifecycle and identity bookkeeping only. They do not authenticate the ephemeral ECDH exchange.
+
 ### Remaining release blockers
 - [ ] Replace the unauthenticated custom ECDH exchange with a reviewed authenticated handshake bound to stable node identity and network membership.
-- [ ] Replace the single/global handshake state with per-peer lifecycle, timeout, cancellation, and simultaneous-open handling.
 - [ ] Define deterministic, network-scoped virtual IP assignment and enforce source/destination membership before TUN injection.
 - [ ] Scope and authenticate DHT/PEX records by a cryptographic network identifier.
 - [ ] Replace the current non-compliant STUN and ad-hoc hole-punching code with a complete direct-connectivity candidate/check state machine. Do not add a relay data path.

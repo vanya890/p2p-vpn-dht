@@ -254,29 +254,33 @@ Signals completion of a file transfer.
 
 ### Handshake Init (`0x10`)
 
-Initiator sends its public key to start an ECDH key exchange.
+Initiator sends a versioned request containing a random correlation identifier and an ephemeral ECDH key.
 
 **Payload:**
 ```
-[publicKey:64]
+[version:1 = 0x01][handshakeId:16][ephemeralPublicKey:64]
 ```
 
 | Field | Size | Description |
 |-------|------|-------------|
-| `publicKey` | 64 bytes | ECDH P-256 public key (X: 32 bytes \|\| Y: 32 bytes) |
+| `version` | 1 byte | Handshake wire version (`0x01`) |
+| `handshakeId` | 16 bytes | Cryptographically random request ID used to correlate the response |
+| `ephemeralPublicKey` | 64 bytes | P-256 ephemeral public point, X (32 bytes) followed by Y (32 bytes) |
+
+The initiator is selected deterministically: the peer with the lexicographically smaller 32-byte NodeID initiates. The responder rejects an initiation from a peer that should be waiting.
 
 ### Handshake Response (`0x11`)
 
-Responder sends its public key back.
+Responder echoes the request correlation identifier and returns its own ephemeral key.
 
 **Payload:**
 ```
-[publicKey:64]
+[version:1 = 0x01][handshakeId:16][ephemeralPublicKey:64]
 ```
 
-Same format as the init message.
+The version and `handshakeId` must match the pending request for the source endpoint. Responses with unknown, expired, or mismatched IDs are ignored.
 
-**Security status:** this is currently a minimal unauthenticated ephemeral ECDH exchange, not a conforming Noise protocol handshake. It does not cryptographically bind the ephemeral handshake keys to the long-term NodeID or prove network membership. It must not be treated as production-authenticated peer identity. Replacing it with an authenticated, reviewed handshake is a release blocker.
+**Security limitation:** this is still an unauthenticated ephemeral ECDH exchange. The endpoint-to-NodeID association comes from the current DHT record and is not cryptographic proof of identity. The class name `NoiseHandshake` does not mean this is a conforming Noise Protocol Framework handshake. Do not treat this exchange as protection against an active man-in-the-middle attacker.
 
 ### Handshake Flow
 
@@ -284,10 +288,10 @@ Same format as the init message.
 Initiator                              Responder
     │                                      │
     │──── Handshake Init (0x10) ──────────▶│
-    │       [initiatorPubKey:64]            │
+    │       [version|id|ephemeralKey]       │
     │                                      │
     │◀──── Handshake Response (0x11) ──────│
-    │       [responderPubKey:64]            │
+    │       [version|id|ephemeralKey]       │
     │                                      │
     │  Both derive shared secret:          │
     │  ECDH(initPriv, responderPub)        │

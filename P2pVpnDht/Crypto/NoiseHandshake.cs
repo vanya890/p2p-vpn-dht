@@ -6,7 +6,7 @@ namespace P2pVpnDht.Crypto;
 /// Simplified handshake: both sides generate ECDH keypair, exchange public keys,
 /// derive shared secret with HKDF, and create a CipherSession.
 /// </summary>
-public sealed class NoiseHandshake
+public sealed class NoiseHandshake : IDisposable
 {
     private readonly ECDiffieHellman _ecdh;
     private byte[]? _peerPublicKeyBytes;
@@ -96,5 +96,12 @@ public sealed class NoiseHandshake
         var sharedSecret = _ecdh.DeriveKeyFromHash(peerEcdh.PublicKey, HashAlgorithmName.SHA256);
 
         return HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, 32, salt: null, info: "p2p-vpn-session"u8.ToArray());
+    }
+
+    public void Dispose()
+    {
+        _ecdh.Dispose();
+        if (_peerPublicKeyBytes != null)
+            CryptographicOperations.ZeroMemory(_peerPublicKeyBytes);
     }
 }
