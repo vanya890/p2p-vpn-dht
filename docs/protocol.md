@@ -1,6 +1,6 @@
 # Binary Protocol Specification
 
-All communication happens over a single UDP socket. Every message starts with a 1-byte type identifier, followed by a type-specific payload.
+The current control protocol uses UDP datagrams. Every message starts with a 1-byte outer type identifier, followed by a type-specific payload. The current implementation is still evolving; DHT and PEX payloads are strict binary formats, while several older feature payloads have not yet been versioned.
 
 ## Message Types
 
@@ -34,15 +34,20 @@ The DHT payload wraps Kademlia-specific message types.
 
 ### DHT Payload Format
 
+The complete UDP datagram includes the outer message type:
+
 ```
-[dhtMsgType:1][txid:16][senderNodeId:32][dhtPayload:var]
+[outerType:1 = 0x01][dhtMsgType:1][txid:16][senderNodeId:32][dhtPayload:var]
 ```
+
+The `KademliaEngine` builds both the outer `0x01` discriminator and the inner operation code. The receiver removes the outer byte before passing the remaining payload to the DHT engine.
 
 | Field | Size | Description |
 |-------|------|-------------|
-| `dhtMsgType` | 1 byte | DHT message type (see below) |
-| `txid` | 16 bytes | Transaction ID (first 16 bytes of a `Guid`) |
-| `senderNodeId` | 32 bytes | SHA-256 hash of the sender's public key |
+| `outerType` | 1 byte | `0x01`, routes the datagram to the DHT handler |
+| `dhtMsgType` | 1 byte | DHT operation code (see below) |
+| `txid` | 16 bytes | Opaque transaction correlation token |
+| `senderNodeId` | 32 bytes | SHA-256 hash of the node's long-term public key |
 | `dhtPayload` | var | Message-type-specific data |
 
 ### DHT Sub-Types
@@ -91,15 +96,15 @@ Response containing closest known nodes.
 
 Each entry:
 ```
-[nodeId:32][ip:16][port:2 BE]
+[nodeId:32][address:16][port:2 BE]
 ```
 
-- `count`: number of entries (big-endian `ushort`)
-- `nodeId`: 32-byte node identifier
-- `ip`: 16 bytes (IPv4 zero-padded to 16 bytes for wire format)
-- `port`: 2-byte big-endian port number
+- `count`: number of entries (big-endian `ushort`, maximum 20)
+- `nodeId`: 32-byte non-zero node identifier
+- `address`: 16 bytes; IPv4 uses the IPv4-mapped IPv6 representation (`::ffff:a.b.c.d`), while IPv6 uses its native 16-byte address
+- `port`: 2-byte big-endian non-zero UDP port
 
-Total entry size: 50 bytes.
+Total entry size: 50 bytes. The decoder rejects truncated payloads, trailing bytes, zero NodeIDs, unspecified addresses, and zero ports.
 
 ---
 
@@ -109,23 +114,29 @@ Peer Exchange broadcasts the full list of known peers.
 
 ### PEX Payload Format
 
+The complete UDP datagram is:
+
 ```
-[count:2 BE][entries...]
+[outerType:1 = 0x02][count:2 BE][entries...]
 ```
 
 Each entry:
 ```
-[nodeId:32][ip:16][port:2 BE][lastSeen:4 BE]
+[nodeId:32][address:16][port:2 BE][lastSeen:4 BE][publicKeyFlag:1][publicKey:64?]
 ```
 
 | Field | Size | Description |
 |-------|------|-------------|
-| `nodeId` | 32 bytes | Peer's NodeId |
-| `ip` | 16 bytes | IPv4 address (zero-padded) |
-| `port` | 2 bytes | UDP port (big-endian) |
-| `lastSeen` | 4 bytes | Unix timestamp (seconds, big-endian) |
+| `outerType` | 1 byte | `0x02`, routes the datagram to the PEX handler |
+| `count` | 2 bytes | Big-endian entry count, maximum 512 |
+| `nodeId` | 32 bytes | Non-zero peer NodeID |
+| `address` | 16 bytes | IPv4-mapped IPv6 representation or native IPv6 address |
+| `port` | 2 bytes | Non-zero UDP port (big-endian) |
+| `lastSeen` | 4 bytes | Unix timestamp in seconds (big-endian) |
+| `publicKeyFlag` | 1 byte | `0` means no public key follows; `1` means a 64-byte P-256 public key follows |
+| `publicKey` | 64 bytes, optional | Included only when `SHA256(publicKey) == nodeId` |
 
-Total entry size: 54 bytes.
+The fixed portion of an entry is 55 bytes; an entry with a public key is 119 bytes. The decoder rejects unknown flags, invalid identity/key pairs, zero endpoints, truncated entries, and trailing data.
 
 ---
 
@@ -158,12 +169,14 @@ Minimum encrypted packet size: 36 bytes (for empty plaintext).
 
 ### Decryption
 
-1. Read `seq` from bytes 0–7
-2. Verify `seq >= recvSeq` (replay protection)
-3. Extract `nonce` from bytes 8–19
-4. Extract `tag` from bytes 20–35
-5. Decrypt `ciphertext` (bytes 36+) using AES-256-GCM with `recvKey`
-6. Advance `recvSeq = seq + 1`
+1. Read `seq` from bytes 0–7.
+2. Verify the nonce matches the sequence number.
+3. Check that the sequence is not already present in the 64-packet replay window. This check does not mutate replay state.
+4. Extract the nonce, tag, and ciphertext.
+5. Authenticate and decrypt with AES-256-GCM using `recvKey`.
+6. Only after successful authentication, commit the sequence number to the replay window.
+
+The replay window accepts valid out-of-order datagrams within its 64-packet range. Failed authentication must never advance replay state.
 
 ---
 
@@ -263,6 +276,8 @@ Responder sends its public key back.
 
 Same format as the init message.
 
+**Security status:** this is currently a minimal unauthenticated ephemeral ECDH exchange, not a conforming Noise protocol handshake. It does not cryptographically bind the ephemeral handshake keys to the long-term NodeID or prove network membership. It must not be treated as production-authenticated peer identity. Replacing it with an authenticated, reviewed handshake is a release blocker.
+
 ### Handshake Flow
 
 ```
@@ -319,25 +334,19 @@ Same data as the ping, allowing the sender to confirm the endpoint mapping.
 
 ---
 
-## STUN Protocol (External)
+## STUN Protocol and NAT traversal status
 
-The `StunClient` implements RFC 5389 STUN Binding Requests for NAT traversal. This is not part of the P2P VPN wire protocol but is used internally for endpoint discovery.
-
-### STUN Binding Request
+The intended STUN Binding Request format (RFC 8489) is:
 
 ```
-[msgType:2 BE = 0x0101][msgLength:2 BE = 0x0008][magicCookie:4 = 0x2112A442][txId:12]
+[msgType:2 BE = 0x0001][msgLength:2 BE = 0][magicCookie:4 = 0x2112A442][transactionId:12]
 ```
 
-### STUN Binding Response
+A successful Binding Response uses message type `0x0101`. Its `XOR-MAPPED-ADDRESS` attribute (type `0x0020`) encodes the port by XOR with the most significant 16 bits of the magic cookie (`0x2112`). IPv4 address bytes are XORed with the 32-bit magic cookie; IPv6 address bytes are XORed with the cookie followed by the 96-bit transaction ID.
 
-Parsed for the `XOR-MAPPED-ADDRESS` attribute (type `0x0020`):
-- Port is XOR'd with `0x2112`
-- IP bytes are XOR'd with the magic cookie bytes from the request
+**Current implementation warning:** the present `StunClient` is not RFC-compliant. It sends `0x0101` as the request type, declares an attribute length without placing that attribute in the request, decodes the mapped port with the wrong half of the cookie, and uses a separate UDP socket from `UdpTransport`. The current hole-punch routine also lacks a complete exchanged candidate set and authenticated connectivity-check state machine. Therefore Internet NAT traversal is not release-ready, even though LAN/bootstrap tests pass.
 
-### Hole Punching
-
-UDP hole punching uses a magic value `0x50554E43` (ASCII "PUNC") sent as an 8-byte packet to both the STUN-discovered external endpoint and the known local endpoint of the remote peer.
+The legacy hole-punch marker is `0x50554E43` (ASCII "PUNC"). It is not a substitute for ICE connectivity checks.
 
 ---
 
