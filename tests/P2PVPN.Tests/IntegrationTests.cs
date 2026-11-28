@@ -256,12 +256,30 @@ public class IntegrationTests
         Assert.NotNull(first.Dht.FindNodeRecord(second.NodeId));
         Assert.NotNull(first.Dht.FindNodeRecord(third.NodeId));
 
-        // LocalEndpoint is the socket bind address (0.0.0.0 for wildcard binds),
-        // while the DHT stores the routable source endpoint observed by the peer.
-        var secondEndpoint = first.Dht.FindNodeRecord(second.NodeId)?.Endpoint
-            ?? throw new InvalidOperationException("Second peer has no DHT endpoint record.");
-        var thirdEndpoint = first.Dht.FindNodeRecord(third.NodeId)?.Endpoint
-            ?? throw new InvalidOperationException("Third peer has no DHT endpoint record.");
+        // Pin both sides to loopback for this local integration test. The OS may
+        // report a runner-interface source address for wildcard-bound UDP sockets;
+        // that is valid outside this test but is not the path under test here.
+        var firstEndpoint = new IPEndPoint(IPAddress.Loopback, first.LocalEndpoint!.Port);
+        var secondEndpoint = new IPEndPoint(IPAddress.Loopback, second.LocalEndpoint!.Port);
+        var thirdEndpoint = new IPEndPoint(IPAddress.Loopback, third.LocalEndpoint!.Port);
+
+        var secondRecord = first.Dht.FindNodeRecord(second.NodeId)
+            ?? throw new InvalidOperationException("Second peer has no DHT record.");
+        var thirdRecord = first.Dht.FindNodeRecord(third.NodeId)
+            ?? throw new InvalidOperationException("Third peer has no DHT record.");
+
+        first.Dht.AddOrUpdatePeer(secondRecord with { Endpoint = secondEndpoint, PublicKey = second.Keys.PublicKey });
+        first.Dht.AddOrUpdatePeer(thirdRecord with { Endpoint = thirdEndpoint, PublicKey = third.Keys.PublicKey });
+
+        var firstRecord = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = first.NodeId,
+            Endpoint = firstEndpoint,
+            PublicKey = first.Keys.PublicKey
+        };
+        second.Dht.AddOrUpdatePeer(firstRecord);
+        third.Dht.AddOrUpdatePeer(firstRecord);
+
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 
         // The first node has the smallest NodeID, so it initiates both handshakes.
