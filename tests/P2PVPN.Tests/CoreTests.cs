@@ -148,7 +148,7 @@ public class NodeTests
             PrivateKeyHex = kp.PrivateKeyHex
         };
 
-        await using var node = new Node(config, NullLogger<Node>.Instance);
+        await using var node = new Node(config, NullLogger<Node>.Instance, enableTunAdapter: false);
         Assert.Equal(kp.PublicKeyHex, node.Keys.PublicKeyHex);
         Assert.Equal(kp.PublicKey, node.Keys.PublicKey);
     }
@@ -157,7 +157,7 @@ public class NodeTests
     public async Task Node_GeneratesFreshIdentityWhenNoKeyProvided()
     {
         var config = new Config { NetworkName = "default" };
-        await using var node = new Node(config, NullLogger<Node>.Instance);
+        await using var node = new Node(config, NullLogger<Node>.Instance, enableTunAdapter: false);
         Assert.False(string.IsNullOrEmpty(node.Keys.PrivateKeyHex));
         Assert.Equal(128, node.Keys.PublicKeyHex.Length);
     }
