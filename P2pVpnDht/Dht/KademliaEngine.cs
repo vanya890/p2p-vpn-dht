@@ -310,5 +310,4 @@ public sealed class KademliaEngine
         payload.CopyTo(result.AsMemory(49));
         return result;
     }
-
-
+}
