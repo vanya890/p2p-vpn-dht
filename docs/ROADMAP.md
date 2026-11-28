@@ -4,6 +4,33 @@
 **Development branch:** `dev`  
 **Current stable branch:** `main`
 
+## Implementation status — 2026-11-28
+
+PR #4 completes the first protocol-correctness slice. The latest Windows CI run passed the .NET 8 Release build, all 62 xUnit tests, and the React/Vite production build. The follow-up PEX endpoint-refresh regression test is being added in this PR and will be included in the next CI result.
+
+### Completed in PR #4
+- [x] Add a strict big-endian DHT node-list codec with exact-length validation and IPv4-mapped IPv6 support.
+- [x] Sort Kademlia results by the actual XOR distance to the requested target and remove the shared mutable result buffer.
+- [x] Frame DHT datagrams with the outer `0x01` discriminator and use a synchronized pending-request lifecycle.
+- [x] Add strict PEX encoding/decoding, the outer `0x02` discriminator, bounded records, and NodeID/public-key consistency checks when a key is present.
+- [x] Stop publishing loopback as a public endpoint; refresh PEX records when a peer changes endpoint or reveals a validated key.
+- [x] Pass exact UDP datagram lengths to handlers.
+- [x] Correct AES-GCM buffer sizing and update the 64-packet anti-replay window only after authentication succeeds.
+- [x] Add a headless node mode for tests and await startup/background tasks during shutdown.
+- [x] Add Windows CI for .NET build/tests and frontend production build; update actions to Node 24-compatible pinned revisions.
+
+### Remaining release blockers
+- [ ] Replace the unauthenticated custom ECDH exchange with a reviewed authenticated handshake bound to stable node identity and network membership.
+- [ ] Replace the single/global handshake state with per-peer lifecycle, timeout, cancellation, and simultaneous-open handling.
+- [ ] Define deterministic, network-scoped virtual IP assignment and enforce source/destination membership before TUN injection.
+- [ ] Scope and authenticate DHT/PEX records by a cryptographic network identifier.
+- [ ] Replace the current non-compliant STUN and ad-hoc hole-punching code with a complete direct-connectivity candidate/check state machine. Do not add a relay data path.
+- [ ] Add independent-client tests that assert remote TUN packet delivery and validate direct connectivity across distinct Internet/NAT topologies.
+- [ ] Replace the default public HMAC invite key with high-entropy per-network secrets and authenticated identity binding.
+- [ ] Add secure identity persistence/backup without storing private keys in plaintext JSON.
+
+The successful local-network/bootstrap CI result does **not** prove public-Internet NAT traversal or production-ready peer authentication. Keep the release gate below unchanged.
+ 
 ## Product goal
 
 Build a private, multi-peer virtual LAN in which peers discover one another through a distributed control plane and carry VPN traffic directly between endpoints over authenticated, encrypted connections.
@@ -23,13 +50,13 @@ References:
 
 ## Baseline review findings
 
-This is a static source review. No successful build, test run, or real-world NAT test is claimed.
+This section preserves the initial static baseline. Resolved findings are marked below; the implementation status above is the current progress record. The latest automated Windows CI result is authoritative for the stated build and test outcome. No real-world public-Internet NAT test is claimed.
 
 ### P0 — Core correctness blockers
 
-1. **DHT wire-format mismatch** — `KademliaEngine.SerializeNodeList` writes integer fields through `BinaryWriter` (little-endian), while `DeserializeNodeList` reads count and port as big-endian. IPv4 addresses are also serialized as four address bytes followed by twelve zero bytes, then reconstructed as a 16-byte `IPAddress`. Define one explicit, versioned codec with address-family tags and strict length validation.
-2. **Incorrect Kademlia nearest-node ordering** — `RoutingTable.FindNearest` XORs each identifier with the target and then XORs it a second time before sorting. The final ordering is therefore not based on XOR distance. It also uses a shared mutable result buffer.
-3. **PEX packets are not framed consistently** — `PexManager.BroadcastAsync` sends the serialized peer list directly, without the outer `MsgPex` byte expected by `Node.OnMessageReceived`. PEX numeric fields also use `BinaryWriter` while the parser expects big-endian values.
+1. <del>**DHT wire-format mismatch** — the original serializer/parser disagreed on endianness and IPv4 representation.</del> **Resolved in PR #4:** a strict big-endian codec now validates exact lengths and uses IPv4-mapped IPv6 representation.
+2. <del>**Incorrect Kademlia nearest-node ordering** — the old code applied XOR twice and sorted a shared mutable buffer.</del> **Resolved in PR #4:** results are sorted by the actual target XOR distance and returned as a stable snapshot.
+3. <del>**PEX framing and endianness mismatch** — the original sender omitted the outer message discriminator and did not use a consistent byte order.</del> **Resolved in PR #4:** PEX now emits outer `0x02`, uses a strict big-endian codec, validates peer records, and refreshes changed endpoints.
 4. **Handshake lifecycle race** — `Node.InitiateHandshakeAsync` clears the single global pending-handshake slot immediately after UDP send completes. A later response can therefore arrive after the state has been erased; simultaneous peer handshakes also overwrite one another.
 5. **Virtual IP assignments are not shared** — `IpPool` starts from a random host byte and assigns addresses in local discovery order. Independent nodes do not derive the same peer-to-IP mapping, so a peer's advertised virtual address may not match the receiving node's routing table.
 6. **Network membership is not enforced by discovery** — DHT/PEX records are not scoped or authenticated by a network identifier. `NetworkName` currently affects local subnet selection, but does not establish a secure membership boundary.
@@ -45,14 +72,14 @@ This is a static source review. No successful build, test run, or real-world NAT
 
 1. **The class named `NoiseHandshake` is not a Noise protocol implementation.** It exchanges unauthenticated ephemeral P-256 public keys. It does not prove that the key belongs to the advertised NodeId, so encryption alone does not prevent man-in-the-middle attacks.
 2. **Peer/network authorization is missing.** A successfully established encrypted session must not by itself grant membership or permission to inject arbitrary IP packets into a virtual network.
-3. **Replay-window state is updated before AEAD authentication succeeds** in `CipherSession.Decrypt`. An unauthenticated packet with an extreme sequence number can advance the receive window before decryption fails.
+3. <del>**Replay-window state was updated before AEAD authentication succeeded** in `CipherSession.Decrypt`.</del> **Resolved in PR #4:** replay state is committed only after AES-GCM authentication succeeds.
 4. **Invite-file authentication is forgeable by default.** The default HMAC key is a public application-name string, not a per-network secret. Invites need a high-entropy secret and authenticated peer identity.
 5. **Identity persistence is intentionally disabled in JSON config.** This avoids writing a plaintext private key, but means identity continuity requires an explicit secure keystore or user-managed backup/import flow.
 
 ### Test and delivery gaps
 
-- The test project targets `net8.0-windows`; the application uses WPF and Wintun, so the current solution is Windows-oriented.
-- No `.github/workflows` CI workflow was found in the repository tree.
+- The test project targets `net8.0-windows`; the application uses WPF and Wintun, so the current solution is Windows-oriented. Headless construction avoids loading Wintun in protocol tests, but this does not change the supported application platform.
+- <del>No `.github/workflows` CI workflow was found in the repository tree.</del> **Resolved in PR #3/#4:** Windows CI now restores/builds .NET, runs tests, and builds the React/Vite frontend.
 - Several integration tests do not assert delivery to the second peer. For example, the chat test checks the sender's local history, and the VPN round-trip test does not assert that the receiver's TUN adapter received the decrypted packet.
 - The previous audit report in `.gigacode_vsc/reports` marks the network/security stack as passing, but its conclusions are not supported by the current source paths described above. It should not be treated as release evidence.
 

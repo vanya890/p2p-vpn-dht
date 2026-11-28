@@ -15,7 +15,9 @@ public sealed class PexManager
     private readonly byte[] _nodeId;
     private readonly UdpTransport _transport;
     private readonly ILogger _logger;
-    private readonly HashSet<string> _knownPeerKeys = new();
+    private const int MaxTrackedPeers = 4096;
+    private readonly Dictionary<string, NodeRecord> _knownPeers = new();
+    private readonly Queue<string> _knownPeerOrder = new();
     private readonly object _lock = new();
 
     public Action<NodeRecord>? OnPeerDiscovered { get; set; }
@@ -48,8 +50,34 @@ public sealed class PexManager
                     continue;
 
                 var key = Convert.ToHexString(peer.NodeId);
-                if (_knownPeerKeys.Add(key))
+                if (_knownPeers.TryGetValue(key, out var previous))
+                {
+                    // A peer may change its public endpoint or reveal its
+                    // validated long-term key after initial discovery. Do not
+                    // suppress that update merely because its NodeID is known.
+                    var endpointChanged = !previous.Endpoint.Equals(peer.Endpoint);
+                    var publicKeyChanged = !PublicKeysEqual(previous.PublicKey, peer.PublicKey);
+                    var recordRefreshed = peer.LastSeen > previous.LastSeen;
+                    if (endpointChanged || publicKeyChanged || recordRefreshed)
+                    {
+                        _knownPeers[key] = peer;
+                        discovered.Add(peer);
+                    }
+                }
+                else
+                {
+                    _knownPeers.Add(key, peer);
+                    _knownPeerOrder.Enqueue(key);
                     discovered.Add(peer);
+
+                    // PEX is untrusted discovery input. Bound the identity cache
+                    // so repeated announcements cannot grow it indefinitely.
+                    while (_knownPeerOrder.Count > MaxTrackedPeers)
+                    {
+                        var oldestKey = _knownPeerOrder.Dequeue();
+                        _knownPeers.Remove(oldestKey);
+                    }
+                }
             }
         }
 
@@ -69,6 +97,14 @@ public sealed class PexManager
             _logger.LogInformation("PEX: discovered {Count} new peers from {Remote}", discovered.Count, remote);
 
         return Task.CompletedTask;
+    }
+
+    private static bool PublicKeysEqual(byte[]? left, byte[]? right)
+    {
+        if (left is null)
+            return right is null;
+
+        return right is not null && left.AsSpan().SequenceEqual(right);
     }
 
     public async Task BroadcastAsync(IReadOnlyList<NodeRecord> peers, CancellationToken ct)

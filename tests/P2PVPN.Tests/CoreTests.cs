@@ -991,3 +991,39 @@ public class UdpTransportTests
         Assert.Equal(packet.Length, actualLength);
     }
 }
+
+
+public class PexPeerUpdateTests
+{
+    [Fact]
+    public async Task HandleMessageAsync_UpdatesKnownPeerWhenEndpointChanges()
+    {
+        using var transport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+        var ownNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("local pex node"));
+        var peerNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("remote pex node"));
+        var manager = new PexManager(ownNodeId, transport, NullLogger<PexManager>.Instance);
+        var discovered = new List<P2pVpnDht.Dht.NodeRecord>();
+        manager.OnPeerDiscovered += discovered.Add;
+
+        var timestamp = DateTime.UtcNow;
+        var firstRecord = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = peerNodeId,
+            Endpoint = new IPEndPoint(IPAddress.Parse("192.0.2.10"), 30001),
+            LastSeen = timestamp
+        };
+        var updatedRecord = firstRecord with
+        {
+            Endpoint = new IPEndPoint(IPAddress.Parse("192.0.2.11"), 30002)
+        };
+
+        var remote = new IPEndPoint(IPAddress.Loopback, 30000);
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { firstRecord }));
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }));
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }));
+
+        Assert.Equal(2, discovered.Count);
+        Assert.Equal(firstRecord.Endpoint, discovered[0].Endpoint);
+        Assert.Equal(updatedRecord.Endpoint, discovered[1].Endpoint);
+    }
+}
