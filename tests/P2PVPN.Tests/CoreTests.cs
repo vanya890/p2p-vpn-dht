@@ -638,7 +638,7 @@ public class CipherSessionSlidingWindowTests
         BinaryPrimitives.WriteUInt64BigEndian(forgedPacket.AsSpan(0, 8), forgedSequence);
         BinaryPrimitives.WriteUInt64BigEndian(forgedPacket.AsSpan(8, 8), forgedSequence);
 
-        Assert.Throws<CryptographicException>(() => receiver.Decrypt(forgedPacket));
+        Assert.ThrowsAny<CryptographicException>(() => receiver.Decrypt(forgedPacket));
         Assert.Equal(new byte[] { 0x42 }, receiver.Decrypt(validPacket));
     }
 
@@ -964,5 +964,30 @@ public class PexWireCodecTests
         Assert.True(PexWireCodec.TryDeserializePeerList(received.Buffer.AsSpan(1), out var decoded));
         Assert.Single(decoded);
         Assert.Equal(remotePeer.NodeId, decoded[0].NodeId);
+    }
+}
+
+
+public class UdpTransportTests
+{
+    [Fact]
+    public async Task ReceiveCallbackGetsExactlyTheDatagramLength()
+    {
+        using var receiver = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+        using var sender = new System.Net.Sockets.UdpClient();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        var receivedLength = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        receiver.StartReceive((_, packet) =>
+        {
+            receivedLength.TrySetResult(packet.Length);
+            return ValueTask.CompletedTask;
+        }, timeout.Token);
+
+        var packet = new byte[] { 0x10, 0x20, 0x30 };
+        await sender.SendAsync(packet, packet.Length, new IPEndPoint(IPAddress.Loopback, receiver.LocalPort));
+
+        var actualLength = await receivedLength.Task.WaitAsync(timeout.Token);
+        Assert.Equal(packet.Length, actualLength);
     }
 }

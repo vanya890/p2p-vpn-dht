@@ -39,16 +39,11 @@ public sealed class UdpTransport : IDisposable
                 try
                 {
                     var result = await _udp.ReceiveAsync(ct);
-                    var data = _pool.Rent(result.Buffer.Length);
-                    try
-                    {
-                        Buffer.BlockCopy(result.Buffer, 0, data, 0, result.Buffer.Length);
-                        await onMessage(result.RemoteEndPoint, data);
-                    }
-                    finally
-                    {
-                        _pool.Return(data);
-                    }
+                    // UdpClient already returns a byte array sized to the received
+                    // datagram. Passing an oversized ArrayPool buffer here appended
+                    // arbitrary trailing bytes to protocol packets and broke strict
+                    // decoders and AEAD authentication.
+                    await onMessage(result.RemoteEndPoint, result.Buffer);
                 }
                 catch (ObjectDisposedException) { break; }
                 catch (OperationCanceledException) { break; }

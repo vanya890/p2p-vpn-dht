@@ -303,11 +303,14 @@ public sealed class KademliaEngine
 
     private static byte[] BuildMessage(byte msgType, ReadOnlyMemory<byte> txid, byte[] senderNodeId, ReadOnlyMemory<byte> payload)
     {
-        var result = new byte[1 + 16 + 32 + payload.Length];
-        result[0] = msgType;
-        txid.CopyTo(result.AsMemory(1));
-        senderNodeId.CopyTo(result.AsMemory(17));
-        payload.CopyTo(result.AsMemory(49));
+        // Every DHT datagram must first pass Node's outer message dispatcher.
+        // The inner DHT operation code follows as a separate byte.
+        var result = new byte[1 + 1 + 16 + 32 + payload.Length];
+        result[0] = Constants.MsgDht;
+        result[1] = msgType;
+        txid.CopyTo(result.AsMemory(2));
+        senderNodeId.CopyTo(result.AsMemory(18));
+        payload.CopyTo(result.AsMemory(50));
         return result;
     }
 }
