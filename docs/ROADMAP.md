@@ -19,9 +19,18 @@ PR #4 completes the first protocol-correctness slice. The latest Windows CI run 
 - [x] Add a headless node mode for tests and await startup/background tasks during shutdown.
 - [x] Add Windows CI for .NET build/tests and frontend production build; update actions to Node 24-compatible pinned revisions.
 
+### Handshake lifecycle completed in PR #5
+- [x] Track pending handshakes per endpoint with a random correlation ID; accept only the matching response.
+- [x] Wait for the response with a bounded timeout rather than clearing state immediately after UDP send.
+- [x] Select one initiator deterministically using NodeID ordering; reject competing initiations.
+- [x] Bind session storage to the discovered DHT NodeID instead of hashing an ephemeral ECDH key as if it were peer identity.
+- [x] Cancel pending handshake requests during node shutdown and dispose ephemeral ECDH state.
+- [x] Add a three-node test that starts two handshakes concurrently from one initiator.
+
+These changes repair request lifecycle and identity bookkeeping only. They do not authenticate the ephemeral ECDH exchange.
+
 ### Remaining release blockers
 - [ ] Replace the unauthenticated custom ECDH exchange with a reviewed authenticated handshake bound to stable node identity and network membership.
-- [ ] Replace the single/global handshake state with per-peer lifecycle, timeout, cancellation, and simultaneous-open handling.
 - [ ] Define deterministic, network-scoped virtual IP assignment and enforce source/destination membership before TUN injection.
 - [ ] Scope and authenticate DHT/PEX records by a cryptographic network identifier.
 - [ ] Replace the current non-compliant STUN and ad-hoc hole-punching code with a complete direct-connectivity candidate/check state machine. Do not add a relay data path.
@@ -57,7 +66,7 @@ This section preserves the initial static baseline. Resolved findings are marked
 1. <del>**DHT wire-format mismatch** — the original serializer/parser disagreed on endianness and IPv4 representation.</del> **Resolved in PR #4:** a strict big-endian codec now validates exact lengths and uses IPv4-mapped IPv6 representation.
 2. <del>**Incorrect Kademlia nearest-node ordering** — the old code applied XOR twice and sorted a shared mutable buffer.</del> **Resolved in PR #4:** results are sorted by the actual target XOR distance and returned as a stable snapshot.
 3. <del>**PEX framing and endianness mismatch** — the original sender omitted the outer message discriminator and did not use a consistent byte order.</del> **Resolved in PR #4:** PEX now emits outer `0x02`, uses a strict big-endian codec, validates peer records, and refreshes changed endpoints.
-4. **Handshake lifecycle race** — `Node.InitiateHandshakeAsync` clears the single global pending-handshake slot immediately after UDP send completes. A later response can therefore arrive after the state has been erased; simultaneous peer handshakes also overwrite one another.
+4. <del>**Handshake lifecycle race** — the original code cleared one global pending-handshake slot immediately after UDP send and allowed simultaneous requests to overwrite one another.</del> **Resolved in PR #5:** pending state is now per endpoint, correlated with a random request ID, bounded by a timeout, cancelled during shutdown, and protected by a deterministic initiator rule.
 5. **Virtual IP assignments are not shared** — `IpPool` starts from a random host byte and assigns addresses in local discovery order. Independent nodes do not derive the same peer-to-IP mapping, so a peer's advertised virtual address may not match the receiving node's routing table.
 6. **Network membership is not enforced by discovery** — DHT/PEX records are not scoped or authenticated by a network identifier. `NetworkName` currently affects local subnet selection, but does not establish a secure membership boundary.
 

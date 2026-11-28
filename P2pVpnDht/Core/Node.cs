@@ -51,7 +51,44 @@ public sealed class Node : IAsyncDisposable
     private Task? _connectionMaintenanceTask;
     private Task? _networkDiscoveryTask;
     private Task? _qosMonitorTask;
+    private const byte HandshakeWireVersion = 1;
+    private const int HandshakeIdLength = 16;
+    private const int HandshakePublicKeyLength = 64;
+    private const int HandshakePayloadLength = 1 + HandshakeIdLength + HandshakePublicKeyLength;
+
+    private sealed class PendingHandshakeState : IDisposable
+    {
+        public string EndpointKey { get; }
+        public byte[] ExpectedNodeId { get; }
+        public byte[] HandshakeId { get; }
+        public NoiseHandshake Handshake { get; } = new();
+        public TaskCompletionSource<bool> Completion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public object SyncRoot { get; } = new();
+        public bool IsDisposed { get; private set; }
+
+        public PendingHandshakeState(string endpointKey, byte[] expectedNodeId)
+        {
+            EndpointKey = endpointKey;
+            ExpectedNodeId = expectedNodeId.ToArray();
+            HandshakeId = RandomNumberGenerator.GetBytes(HandshakeIdLength);
+        }
+
+        public void Dispose()
+        {
+            lock (SyncRoot)
+            {
+                if (IsDisposed)
+                    return;
+
+                IsDisposed = true;
+                Handshake.Dispose();
+            }
+        }
+    }
+
     private readonly object _pendingHandshakeLock = new();
+    private readonly Dictionary<string, PendingHandshakeState> _pendingHandshakes = new(StringComparer.Ordinal);
     private bool _disposed;
 
     private long _bytesSent;
@@ -282,6 +319,7 @@ public sealed class Node : IAsyncDisposable
 
         _logger.LogInformation("Stopping node...");
         _cts.Cancel();
+        CancelPendingHandshakes();
 
         // Wait for adapter creation to finish before disposing its native handles.
         await ObserveShutdownTaskAsync(_tunStartTask, "TUN startup");
@@ -554,143 +592,268 @@ public sealed class Node : IAsyncDisposable
 
     private async Task HandleHandshakeInitAsync(IPEndPoint remote, byte[] payload)
     {
-        var handshake = new NoiseHandshake();
-        var response = handshake.ProcessInitiatorMessage(payload);
-        var sharedSecret = handshake.GetSharedSecret();
-        var session = CipherSession.FromSharedSecret(sharedSecret, false);
-
-        // The initiator's public key is the first 64 bytes of the payload — this is
-        // the peer's identity, and SHA-256(publicKey) is its NodeId.
-        var remotePublicKey = payload.Length >= 64 ? payload[..64] : handshake.LocalPublicKey;
-        var remoteNodeId = SHA256.HashData(remotePublicKey);
-        var key = Convert.ToHexString(remoteNodeId);
-        var remoteKey = remote.ToString();
-
-        // Persist the peer's public key in the routing table so we can later
-        // initiate a handshake back to it (the initiator needs the public key).
-        var existing = _dht.FindNodeRecord(remoteNodeId);
-        if (existing != null)
+        if (payload.Length != HandshakePayloadLength || payload[0] != HandshakeWireVersion)
         {
-            var updated = existing with { PublicKey = remotePublicKey.ToArray() };
-            _dht.AddOrUpdatePeer(updated);
+            _logger.LogWarning("Rejected malformed handshake-init from {Remote}", remote);
+            return;
         }
+
+        var peer = _dht.GetKnownPeers().FirstOrDefault(record => record.Endpoint.Equals(remote));
+        if (peer == null || peer.NodeId.Length != 32 || peer.NodeId.All(value => value == 0))
+        {
+            _logger.LogWarning("Rejected handshake-init from undiscovered endpoint {Remote}", remote);
+            return;
+        }
+
+        // Deterministic simultaneous-open rule: the lexicographically smaller
+        // NodeID initiates. The larger NodeID only responds.
+        if (_nodeId.AsSpan().SequenceCompareTo(peer.NodeId) <= 0)
+        {
+            _logger.LogDebug("Ignored non-authoritative handshake-init from {NodeId}", Convert.ToHexString(peer.NodeId)[..8]);
+            return;
+        }
+
+        if (peer.PublicKey != null &&
+            (peer.PublicKey.Length != HandshakePublicKeyLength ||
+             !CryptographicOperations.FixedTimeEquals(SHA256.HashData(peer.PublicKey), peer.NodeId)))
+        {
+            _logger.LogWarning("Rejected peer record with an invalid long-term public key from {Remote}", remote);
+            return;
+        }
+
+        var handshakeId = payload.AsSpan(1, HandshakeIdLength).ToArray();
+        using var handshake = new NoiseHandshake();
+        byte[] responseEphemeralKey;
+        byte[] sharedSecret;
+
+        try
+        {
+            responseEphemeralKey = handshake.ProcessInitiatorMessage(
+                payload.AsSpan(1 + HandshakeIdLength, HandshakePublicKeyLength).ToArray());
+            sharedSecret = handshake.GetSharedSecret();
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Rejected invalid handshake-init from {Remote}", remote);
+            return;
+        }
+
+        var session = CipherSession.FromSharedSecret(sharedSecret, initiator: false);
+        var nodeIdKey = Convert.ToHexString(peer.NodeId);
+        var endpointKey = remote.ToString();
 
         lock (_connLock)
         {
-            _cipherSessions[key] = session;
-            _endpointToSession[remoteKey] = session;
+            _cipherSessions[nodeIdKey] = session;
+            _endpointToSession[endpointKey] = session;
         }
 
-        var msg = new byte[1 + response.Length];
-        msg[0] = Constants.MsgHandshakeResponse;
-        response.CopyTo(msg, 1);
-        await _transport.SendAsync(remote, msg, _cts.Token);
+        var responsePayload = new byte[HandshakePayloadLength];
+        responsePayload[0] = HandshakeWireVersion;
+        handshakeId.CopyTo(responsePayload, 1);
+        responseEphemeralKey.CopyTo(responsePayload, 1 + HandshakeIdLength);
 
-        _logger.LogInformation("Handshake completed with {Remote} ({NodeId})", remote, key[..8]);
+        var packet = new byte[1 + responsePayload.Length];
+        packet[0] = Constants.MsgHandshakeResponse;
+        responsePayload.CopyTo(packet, 1);
+
+        try
+        {
+            await _transport.SendAsync(remote, packet, _cts.Token);
+        }
+        catch
+        {
+            lock (_connLock)
+            {
+                if (_endpointToSession.TryGetValue(endpointKey, out var current) && ReferenceEquals(current, session))
+                    _endpointToSession.Remove(endpointKey);
+                if (_cipherSessions.TryGetValue(nodeIdKey, out current) && ReferenceEquals(current, session))
+                    _cipherSessions.Remove(nodeIdKey);
+            }
+            throw;
+        }
+
+        _logger.LogInformation("Handshake response sent to {Remote} ({NodeId})", remote, nodeIdKey[..8]);
         Interlocked.Increment(ref _handshakeCount);
     }
 
     private Task HandleHandshakeResponseAsync(IPEndPoint remote, byte[] payload)
     {
-        NoiseHandshake? handshake = null;
-        string? peerKey = null;
+        if (payload.Length != HandshakePayloadLength || payload[0] != HandshakeWireVersion)
+        {
+            _logger.LogWarning("Rejected malformed handshake-response from {Remote}", remote);
+            return Task.CompletedTask;
+        }
+
+        var endpointKey = remote.ToString();
+        PendingHandshakeState? pending;
 
         lock (_pendingHandshakeLock)
+            _pendingHandshakes.TryGetValue(endpointKey, out pending);
+
+        if (pending == null)
         {
-            if (_pendingHandshake != null)
-            {
-                handshake = _pendingHandshake;
-                peerKey = _pendingHandshakePeerKey;
-            }
+            _logger.LogDebug("Ignored unsolicited handshake-response from {Remote}", remote);
+            return Task.CompletedTask;
         }
 
-        if (handshake == null) return Task.CompletedTask;
-
-        handshake.CompleteInitiator(payload);
-        var session = CipherSession.FromSharedSecret(handshake.GetSharedSecret(), true);
-        var remoteKey = remote.ToString();
-
-        // The responder's public key is the first 64 bytes of its message.
-        var responderPublicKey = payload.Length >= 64 ? payload[..64] : null;
-
-        // The pending handshake is keyed by the responder's endpoint. Resolve the
-        // peer's NodeId from the DHT so we can persist the public key and store
-        // the session under the correct NodeId key.
-        if (peerKey != null)
+        lock (pending.SyncRoot)
         {
-            var peerRecord = _dht.GetKnownPeers()
-                .FirstOrDefault(p => p.Endpoint.ToString() == peerKey);
-            var nodeId = peerRecord?.NodeId;
+            if (pending.IsDisposed || pending.Completion.Task.IsCompleted)
+                return Task.CompletedTask;
 
-            if (nodeId != null && responderPublicKey != null)
+            var responseId = payload.AsSpan(1, HandshakeIdLength);
+            if (!CryptographicOperations.FixedTimeEquals(responseId, pending.HandshakeId))
             {
-                var existing = _dht.FindNodeRecord(nodeId);
-                if (existing != null)
+                _logger.LogDebug("Ignored stale or mismatched handshake-response from {Remote}", remote);
+                return Task.CompletedTask;
+            }
+
+            try
+            {
+                pending.Handshake.CompleteInitiator(
+                    payload.AsSpan(1 + HandshakeIdLength, HandshakePublicKeyLength).ToArray());
+
+                var sharedSecret = pending.Handshake.GetSharedSecret();
+                var session = CipherSession.FromSharedSecret(sharedSecret, initiator: true);
+                var nodeIdKey = Convert.ToHexString(pending.ExpectedNodeId);
+
+                lock (_connLock)
                 {
-                    var updated = existing with { PublicKey = responderPublicKey.ToArray() };
-                    _dht.AddOrUpdatePeer(updated);
+                    _cipherSessions[nodeIdKey] = session;
+                    _endpointToSession[endpointKey] = session;
                 }
-            }
 
-            lock (_connLock)
+                pending.Completion.TrySetResult(true);
+            }
+            catch (Exception ex) when (ex is CryptographicException or ArgumentException or InvalidOperationException)
             {
-                if (nodeId != null)
-                {
-                    var nodeIdHex = Convert.ToHexString(nodeId);
-                    _cipherSessions[nodeIdHex] = session;
-                }
-                _cipherSessions[peerKey] = session;
-                _endpointToSession[remoteKey] = session;
+                _logger.LogWarning(ex, "Failed to complete handshake with {Remote}", remote);
+                pending.Completion.TrySetCanceled();
+                return Task.CompletedTask;
             }
         }
 
-        _logger.LogInformation("Handshake response processed from {Remote}", remote);
-
-        lock (_pendingHandshakeLock)
-        {
-            _pendingHandshake = null;
-            _pendingHandshakePeerKey = null;
-        }
-
+        _logger.LogInformation("Handshake completed as initiator with {Remote}", remote);
+        Interlocked.Increment(ref _handshakeCount);
         return Task.CompletedTask;
     }
 
-    private NoiseHandshake? _pendingHandshake;
-    private string? _pendingHandshakePeerKey;
-
-    public async Task InitiateHandshakeAsync(IPEndPoint remote, byte[]? remotePublicKey = null, CancellationToken ct = default)
+    public async Task InitiateHandshakeAsync(
+        IPEndPoint remote,
+        byte[]? remotePublicKey = null,
+        CancellationToken ct = default)
     {
-        var handshake = new NoiseHandshake();
-        var message = handshake.CreateInitiatorMessage(remotePublicKey);
+        ct.ThrowIfCancellationRequested();
+        _cts.Token.ThrowIfCancellationRequested();
 
-        // Key the pending handshake by the responder's endpoint so the response
-        // can be matched even before we know its NodeId/public key.
-        var key = remote.ToString();
+        var endpointKey = remote.ToString();
+        var peer = _dht.GetKnownPeers().FirstOrDefault(record => record.Endpoint.Equals(remote));
+        if (peer == null || peer.NodeId.Length != 32 || peer.NodeId.All(value => value == 0))
+            throw new InvalidOperationException($"No discovered DHT identity is available for endpoint {remote}.");
+
+        if (remotePublicKey != null &&
+            (remotePublicKey.Length != HandshakePublicKeyLength ||
+             !CryptographicOperations.FixedTimeEquals(SHA256.HashData(remotePublicKey), peer.NodeId)))
+        {
+            throw new CryptographicException("The supplied long-term public key does not match the discovered NodeID.");
+        }
+
+        // Only the smaller NodeID initiates. The other peer waits for the inbound
+        // handshake-init, eliminating competing sessions during simultaneous open.
+        if (_nodeId.AsSpan().SequenceCompareTo(peer.NodeId) >= 0)
+        {
+            _logger.LogDebug("Waiting for peer {NodeId} to initiate the handshake", Convert.ToHexString(peer.NodeId)[..8]);
+            return;
+        }
+
+        lock (_connLock)
+        {
+            if (_endpointToSession.ContainsKey(endpointKey))
+                return;
+        }
+
+        PendingHandshakeState pending;
+        var isOwner = false;
 
         lock (_pendingHandshakeLock)
         {
-            _pendingHandshake = handshake;
-            _pendingHandshakePeerKey = key;
+            if (_pendingHandshakes.TryGetValue(endpointKey, out var existing) &&
+                !existing.Completion.Task.IsCompleted)
+            {
+                if (!existing.ExpectedNodeId.AsSpan().SequenceEqual(peer.NodeId))
+                    throw new InvalidOperationException($"Endpoint {remote} changed NodeID while a handshake was pending.");
+
+                pending = existing;
+            }
+            else
+            {
+                pending = new PendingHandshakeState(endpointKey, peer.NodeId);
+                _pendingHandshakes[endpointKey] = pending;
+                isOwner = true;
+            }
         }
 
-        var msg = new byte[1 + message.Length];
-        msg[0] = Constants.MsgHandshakeInit;
-        message.CopyTo(msg, 1);
+        if (!isOwner)
+        {
+            using var joinCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token);
+            await pending.Completion.Task.WaitAsync(joinCts.Token);
+            return;
+        }
+
+        var timeoutMs = Math.Clamp(_config.DhtTimeoutMs, 1000, 15000);
+        using var timeoutCts = new CancellationTokenSource(timeoutMs);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, _cts.Token, timeoutCts.Token);
 
         try
         {
-            await _transport.SendAsync(remote, msg, ct);
+            var ephemeralKey = pending.Handshake.CreateInitiatorMessage();
+            var payload = new byte[HandshakePayloadLength];
+            payload[0] = HandshakeWireVersion;
+            pending.HandshakeId.CopyTo(payload, 1);
+            ephemeralKey.CopyTo(payload, 1 + HandshakeIdLength);
+
+            var packet = new byte[1 + payload.Length];
+            packet[0] = Constants.MsgHandshakeInit;
+            payload.CopyTo(packet, 1);
+
+            await _transport.SendAsync(remote, packet, linkedCts.Token);
+            await pending.Completion.Task.WaitAsync(linkedCts.Token);
+
+            _logger.LogInformation("Handshake completed with {Remote}", remote);
+        }
+        catch (OperationCanceledException) when (
+            timeoutCts.IsCancellationRequested && !ct.IsCancellationRequested && !_cts.IsCancellationRequested)
+        {
+            pending.Completion.TrySetCanceled();
+            throw new TimeoutException($"Handshake with {remote} timed out after {timeoutMs} ms.");
+        }
+        catch
+        {
+            pending.Completion.TrySetCanceled();
+            throw;
         }
         finally
         {
             lock (_pendingHandshakeLock)
             {
-                _pendingHandshake = null;
-                _pendingHandshakePeerKey = null;
+                if (_pendingHandshakes.TryGetValue(endpointKey, out var current) && ReferenceEquals(current, pending))
+                    _pendingHandshakes.Remove(endpointKey);
             }
-        }
 
-        _logger.LogInformation("Initiated handshake with {Remote}", remote);
+            pending.Dispose();
+        }
+    }
+
+    private void CancelPendingHandshakes()
+    {
+        PendingHandshakeState[] pending;
+
+        lock (_pendingHandshakeLock)
+            pending = _pendingHandshakes.Values.ToArray();
+
+        foreach (var state in pending)
+            state.Completion.TrySetCanceled();
     }
 
     public async Task DisconnectPeerAsync(string virtualIp, CancellationToken ct = default)

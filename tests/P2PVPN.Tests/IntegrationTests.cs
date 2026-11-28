@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Console;
@@ -139,9 +140,9 @@ public class IntegrationTests
     public async Task TwoNodes_FullHandshakeOverRealTransport()
     {
         // Exercises the real end-to-end path: bootstrap -> DHT discovery ->
-        // connection maintenance -> Noise handshake (initiator + responder over a
-        // real UdpTransport). This is the critical path fixed by the public-key
-        // handshake bug: the initiator must use the peer's 64-byte public key.
+        // connection maintenance -> correlated per-peer ECDH handshake (initiator
+        // + responder over a real UdpTransport). The session must be registered
+        // under the discovered long-term NodeID, not the ephemeral ECDH key.
         var factory = CreateLoggerFactory();
         var port = 19800 + _random.Next(100);
 
@@ -186,11 +187,111 @@ public class IntegrationTests
         // responder). HandshakeCount is incremented on the responder side; the
         // initiator side completes when it receives the response. We assert the
         // combined count proves the Noise handshake ran end-to-end.
-        Assert.True(node1.HandshakeCount + node2.HandshakeCount >= 1,
-            "No handshake completed between the two nodes");
+        Assert.True(node1.HandshakeCount >= 1, "Node 1 did not complete its handshake role");
+        Assert.True(node2.HandshakeCount >= 1, "Node 2 did not complete its handshake role");
 
         await node1.StopAsync();
         await node2.StopAsync();
+    }
+
+
+    [Fact]
+    public async Task ThreeNodes_CompleteIndependentConcurrentHandshakes()
+    {
+        var factory = CreateLoggerFactory();
+        var keyPairs = new[] { KeyPair.Generate(), KeyPair.Generate(), KeyPair.Generate() }
+            .OrderBy(keyPair => Convert.ToHexString(SHA256.HashData(keyPair.PublicKey)), StringComparer.Ordinal)
+            .ToArray();
+
+        var port = 22000 + _random.Next(1000);
+        var networkName = "parallel-handshake-" + Guid.NewGuid().ToString("N");
+
+        var firstConfig = new Config
+        {
+            NetworkName = networkName,
+            UdpPort = port,
+            PrivateKeyHex = keyPairs[0].PrivateKeyHex,
+            EnableChat = false,
+            EnableFileSharing = false,
+            EnableNatTraversal = false
+        };
+        var secondConfig = new Config
+        {
+            NetworkName = networkName,
+            UdpPort = 0,
+            PrivateKeyHex = keyPairs[1].PrivateKeyHex,
+            BootstrapPeers = new List<string> { $"127.0.0.1:{port}" },
+            EnableChat = false,
+            EnableFileSharing = false,
+            EnableNatTraversal = false
+        };
+        var thirdConfig = new Config
+        {
+            NetworkName = networkName,
+            UdpPort = 0,
+            PrivateKeyHex = keyPairs[2].PrivateKeyHex,
+            BootstrapPeers = new List<string> { $"127.0.0.1:{port}" },
+            EnableChat = false,
+            EnableFileSharing = false,
+            EnableNatTraversal = false
+        };
+
+        await using var first = new Node(firstConfig, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        await using var second = new Node(secondConfig, factory.CreateLogger<Node>(), enableTunAdapter: false);
+        await using var third = new Node(thirdConfig, factory.CreateLogger<Node>(), enableTunAdapter: false);
+
+        await first.StartAsync();
+        await second.StartAsync();
+        await third.StartAsync();
+
+        for (int attempt = 0; attempt < 150; attempt++)
+        {
+            if (first.Dht.FindNodeRecord(second.NodeId) != null &&
+                first.Dht.FindNodeRecord(third.NodeId) != null)
+                break;
+
+            await Task.Delay(100);
+        }
+
+        Assert.NotNull(first.Dht.FindNodeRecord(second.NodeId));
+        Assert.NotNull(first.Dht.FindNodeRecord(third.NodeId));
+
+        // Pin both sides to loopback for this local integration test. The OS may
+        // report a runner-interface source address for wildcard-bound UDP sockets;
+        // that is valid outside this test but is not the path under test here.
+        var firstEndpoint = new IPEndPoint(IPAddress.Loopback, first.LocalEndpoint!.Port);
+        var secondEndpoint = new IPEndPoint(IPAddress.Loopback, second.LocalEndpoint!.Port);
+        var thirdEndpoint = new IPEndPoint(IPAddress.Loopback, third.LocalEndpoint!.Port);
+
+        var secondRecord = first.Dht.FindNodeRecord(second.NodeId)
+            ?? throw new InvalidOperationException("Second peer has no DHT record.");
+        var thirdRecord = first.Dht.FindNodeRecord(third.NodeId)
+            ?? throw new InvalidOperationException("Third peer has no DHT record.");
+
+        first.Dht.AddOrUpdatePeer(secondRecord with { Endpoint = secondEndpoint, PublicKey = second.Keys.PublicKey });
+        first.Dht.AddOrUpdatePeer(thirdRecord with { Endpoint = thirdEndpoint, PublicKey = third.Keys.PublicKey });
+
+        var firstRecord = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = first.NodeId,
+            Endpoint = firstEndpoint,
+            PublicKey = first.Keys.PublicKey
+        };
+        second.Dht.AddOrUpdatePeer(firstRecord);
+        third.Dht.AddOrUpdatePeer(firstRecord);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        // The first node has the smallest NodeID, so it initiates both handshakes.
+        // They are deliberately started at the same time and must keep independent
+        // transaction state keyed by the remote endpoint.
+        await Task.WhenAll(
+            first.InitiateHandshakeAsync(secondEndpoint, ct: timeout.Token),
+            first.InitiateHandshakeAsync(thirdEndpoint, ct: timeout.Token));
+
+        Assert.True(first.HandshakeCount >= 2, "The initiating node did not complete both handshakes");
+        Assert.True(second.HandshakeCount >= 1, "The second peer did not complete its handshake");
+        Assert.True(third.HandshakeCount >= 1, "The third peer did not complete its handshake");
     }
 
     [Fact]
