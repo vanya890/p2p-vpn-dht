@@ -7,8 +7,8 @@ namespace P2pVpnDht.Dht;
 /// <summary>
 /// Strict codec for the Kademlia NODES payload.
 /// Wire format: [count:2 BE][nodeId:32][address:16][port:2 BE] * count.
-/// IPv4 addresses use four address bytes followed by twelve zero bytes;
-/// IPv6 addresses use all sixteen bytes.
+/// IPv4 addresses use the standard IPv4-mapped IPv6 representation;
+/// IPv6 addresses use their native sixteen-byte representation.
 /// </summary>
 public static class DhtWireCodec
 {
@@ -99,13 +99,10 @@ public static class DhtWireCodec
         if (address.IsIPv4MappedToIPv6)
             address = address.MapToIPv4();
 
-        var bytes = address.GetAddressBytes();
-        if (bytes.Length == 4)
-        {
-            bytes.CopyTo(destination);
-            return;
-        }
+        if (address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            address = address.MapToIPv6();
 
+        var bytes = address.GetAddressBytes();
         if (bytes.Length == AddressLength)
         {
             bytes.CopyTo(destination);
@@ -117,17 +114,8 @@ public static class DhtWireCodec
 
     private static IPAddress ReadAddress(ReadOnlySpan<byte> bytes)
     {
-        var ipv4Padding = true;
-        for (var index = 4; index < AddressLength; index++)
-        {
-            if (bytes[index] != 0)
-            {
-                ipv4Padding = false;
-                break;
-            }
-        }
-
-        return ipv4Padding ? new IPAddress(bytes[..4]) : new IPAddress(bytes);
+        var address = new IPAddress(bytes);
+        return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
     }
 
     private static bool IsZeroNodeId(ReadOnlySpan<byte> nodeId)
