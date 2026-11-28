@@ -140,9 +140,9 @@ public class IntegrationTests
     public async Task TwoNodes_FullHandshakeOverRealTransport()
     {
         // Exercises the real end-to-end path: bootstrap -> DHT discovery ->
-        // connection maintenance -> Noise handshake (initiator + responder over a
-        // real UdpTransport). This is the critical path fixed by the public-key
-        // handshake bug: the initiator must use the peer's 64-byte public key.
+        // connection maintenance -> correlated per-peer ECDH handshake (initiator
+        // + responder over a real UdpTransport). The session must be registered
+        // under the discovered long-term NodeID, not the ephemeral ECDH key.
         var factory = CreateLoggerFactory();
         var port = 19800 + _random.Next(100);
 
@@ -256,8 +256,12 @@ public class IntegrationTests
         Assert.NotNull(first.Dht.FindNodeRecord(second.NodeId));
         Assert.NotNull(first.Dht.FindNodeRecord(third.NodeId));
 
-        var secondEndpoint = second.LocalEndpoint ?? throw new InvalidOperationException("Second node has no local endpoint.");
-        var thirdEndpoint = third.LocalEndpoint ?? throw new InvalidOperationException("Third node has no local endpoint.");
+        // LocalEndpoint is the socket bind address (0.0.0.0 for wildcard binds),
+        // while the DHT stores the routable source endpoint observed by the peer.
+        var secondEndpoint = first.Dht.FindNodeRecord(second.NodeId)?.Endpoint
+            ?? throw new InvalidOperationException("Second peer has no DHT endpoint record.");
+        var thirdEndpoint = first.Dht.FindNodeRecord(third.NodeId)?.Endpoint
+            ?? throw new InvalidOperationException("Third peer has no DHT endpoint record.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
 
         // The first node has the smallest NodeID, so it initiates both handshakes.

@@ -45,7 +45,7 @@ public sealed class NoiseHandshake : IDisposable
         {
             if (remotePublicKey64.Length != 64)
                 throw new ArgumentException("Public key must be exactly 64 bytes (X||Y)");
-            _peerPublicKeyBytes = remotePublicKey64;
+            _peerPublicKeyBytes = remotePublicKey64.ToArray();
         }
         return LocalPublicKey;
     }
@@ -95,7 +95,19 @@ public sealed class NoiseHandshake : IDisposable
         using var peerEcdh = ECDiffieHellman.Create(peerParams);
         var sharedSecret = _ecdh.DeriveKeyFromHash(peerEcdh.PublicKey, HashAlgorithmName.SHA256);
 
-        return HKDF.DeriveKey(HashAlgorithmName.SHA256, sharedSecret, 32, salt: null, info: "p2p-vpn-session"u8.ToArray());
+        try
+        {
+            return HKDF.DeriveKey(
+                HashAlgorithmName.SHA256,
+                sharedSecret,
+                32,
+                salt: null,
+                info: "p2p-vpn-session"u8.ToArray());
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(sharedSecret);
+        }
     }
 
     public void Dispose()
