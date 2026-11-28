@@ -144,9 +144,12 @@ public sealed class Node : IAsyncDisposable
         _ecdh = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         _ipPool = new IpPool(config.NetworkName);
 
+        // A public deterministic partition identifier, not a password or credential.
+        var networkId = NetworkName.Hash(config.NetworkName);
+
         _transport = new UdpTransport(config.UdpPort, logger);
-        _dht = new KademliaEngine(_nodeId, _transport, config, logger);
-        _pex = new PexManager(_nodeId, _transport, logger);
+        _dht = new KademliaEngine(_nodeId, networkId, _transport, config, logger);
+        _pex = new PexManager(_nodeId, networkId, _transport, logger);
         _pex.OnPeerDiscovered += record =>
         {
             if (record.NodeId.Any(b => b != 0))

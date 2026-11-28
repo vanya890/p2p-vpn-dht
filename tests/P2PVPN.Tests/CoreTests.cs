@@ -904,10 +904,13 @@ public class PexWireCodecTests
             Endpoint = new IPEndPoint(IPAddress.Parse("2001:db8:0:0:0:0:0:0"), 54321)
         };
 
-        var payload = PexWireCodec.SerializePeerList(new[] { ipv4Peer, ipv6Peer });
+        var networkId = NetworkName.Hash("pex-codec-roundtrip");
+        var payload = PexWireCodec.SerializePeerList(new[] { ipv4Peer, ipv6Peer }, networkId);
 
-        Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(payload));
-        Assert.True(PexWireCodec.TryDeserializePeerList(payload, out var decoded));
+        Assert.Equal(networkId, payload.AsSpan(0, PexWireCodec.NetworkIdLength).ToArray());
+        Assert.Equal(2, BinaryPrimitives.ReadUInt16BigEndian(payload.AsSpan(PexWireCodec.NetworkIdLength, PexWireCodec.CountLength)));
+        Assert.True(PexWireCodec.TryDeserializePeerList(payload, networkId, out var decoded));
+        Assert.False(PexWireCodec.TryDeserializePeerList(payload, NetworkName.Hash("another-network"), out _));
         Assert.Equal(2, decoded.Count);
         Assert.Equal(ipv4Peer.NodeId, decoded[0].NodeId);
         Assert.Equal(ipv4Peer.Endpoint, decoded[0].Endpoint);
@@ -927,16 +930,17 @@ public class PexWireCodecTests
             Endpoint = new IPEndPoint(IPAddress.Loopback, 45679),
             PublicKey = keyPair.PublicKey
         };
-        var payload = PexWireCodec.SerializePeerList(new[] { peer });
+        var networkId = NetworkName.Hash("pex-malformed-test");
+        var payload = PexWireCodec.SerializePeerList(new[] { peer }, networkId);
 
-        Assert.False(PexWireCodec.TryDeserializePeerList(payload.AsSpan(0, payload.Length - 1), out _));
+        Assert.False(PexWireCodec.TryDeserializePeerList(payload.AsSpan(0, payload.Length - 1), networkId, out _));
 
         var invalidKeyFlag = payload.ToArray();
-        invalidKeyFlag[2 + PexWireCodec.NodeIdLength + PexWireCodec.AddressLength + 2 + 4] = 2;
-        Assert.False(PexWireCodec.TryDeserializePeerList(invalidKeyFlag, out _));
+        invalidKeyFlag[PexWireCodec.HeaderLength + PexWireCodec.NodeIdLength + PexWireCodec.AddressLength + 2 + 4] = 2;
+        Assert.False(PexWireCodec.TryDeserializePeerList(invalidKeyFlag, networkId, out _));
 
         var withTrailingData = payload.Concat(new byte[] { 0xAA }).ToArray();
-        Assert.False(PexWireCodec.TryDeserializePeerList(withTrailingData, out _));
+        Assert.False(PexWireCodec.TryDeserializePeerList(withTrailingData, networkId, out _));
     }
 
     [Fact]
@@ -946,6 +950,7 @@ public class PexWireCodecTests
         using var transport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
 
         var ownNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("local node"));
+        var networkId = NetworkName.Hash("pex-broadcast-test");
         var remoteKey = KeyPair.Generate();
         var remotePeer = new P2pVpnDht.Dht.NodeRecord
         {
@@ -954,14 +959,14 @@ public class PexWireCodecTests
             PublicKey = remoteKey.PublicKey
         };
 
-        var manager = new PexManager(ownNodeId, transport, NullLogger<PexManager>.Instance);
+        var manager = new PexManager(ownNodeId, networkId, transport, NullLogger<PexManager>.Instance);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
 
         await manager.BroadcastAsync(new[] { remotePeer }, timeout.Token);
         var received = await receiver.ReceiveAsync(timeout.Token);
 
         Assert.Equal(Constants.MsgPex, received.Buffer[0]);
-        Assert.True(PexWireCodec.TryDeserializePeerList(received.Buffer.AsSpan(1), out var decoded));
+        Assert.True(PexWireCodec.TryDeserializePeerList(received.Buffer.AsSpan(1), networkId, out var decoded));
         Assert.Single(decoded);
         Assert.Equal(remotePeer.NodeId, decoded[0].NodeId);
     }
@@ -1001,7 +1006,8 @@ public class PexPeerUpdateTests
         using var transport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
         var ownNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("local pex node"));
         var peerNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("remote pex node"));
-        var manager = new PexManager(ownNodeId, transport, NullLogger<PexManager>.Instance);
+        var networkId = NetworkName.Hash("pex-peer-update-test");
+        var manager = new PexManager(ownNodeId, networkId, transport, NullLogger<PexManager>.Instance);
         var discovered = new List<P2pVpnDht.Dht.NodeRecord>();
         manager.OnPeerDiscovered += discovered.Add;
 
@@ -1018,12 +1024,86 @@ public class PexPeerUpdateTests
         };
 
         var remote = new IPEndPoint(IPAddress.Loopback, 30000);
-        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { firstRecord }));
-        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }));
-        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }));
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { firstRecord }, networkId));
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }, networkId));
+        await manager.HandleMessageAsync(remote, PexWireCodec.SerializePeerList(new[] { updatedRecord }, networkId));
 
         Assert.Equal(2, discovered.Count);
         Assert.Equal(firstRecord.Endpoint, discovered[0].Endpoint);
         Assert.Equal(updatedRecord.Endpoint, discovered[1].Endpoint);
+    }
+}
+
+
+public class PexNetworkScopeTests
+{
+    [Fact]
+    public async Task HandleMessageAsync_IgnoresPeerAnnouncementsFromAnotherNetwork()
+    {
+        using var transport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+        var ownNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("scope-local-node"));
+        var peerNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("scope-remote-node"));
+        var localNetworkId = NetworkName.Hash("scope-network-a");
+        var foreignNetworkId = NetworkName.Hash("scope-network-b");
+        var manager = new PexManager(ownNodeId, localNetworkId, transport, NullLogger<PexManager>.Instance);
+        var discovered = new List<P2pVpnDht.Dht.NodeRecord>();
+        manager.OnPeerDiscovered += discovered.Add;
+
+        var peer = new P2pVpnDht.Dht.NodeRecord
+        {
+            NodeId = peerNodeId,
+            Endpoint = new IPEndPoint(IPAddress.Loopback, 31001)
+        };
+
+        await manager.HandleMessageAsync(
+            new IPEndPoint(IPAddress.Loopback, 31000),
+            PexWireCodec.SerializePeerList(new[] { peer }, foreignNetworkId));
+
+        Assert.Empty(discovered);
+    }
+}
+
+public class DhtNetworkScopeTests
+{
+    [Fact]
+    public async Task Bootstrap_DoesNotLearnPeerFromAnotherNetwork()
+    {
+        using var firstTransport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+        using var secondTransport = new P2pVpnDht.Transport.UdpTransport(0, NullLogger.Instance);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+
+        var firstNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("dht-network-a-node"));
+        var secondNodeId = SHA256.HashData(Encoding.UTF8.GetBytes("dht-network-b-node"));
+        var firstNetworkId = NetworkName.Hash("dht-network-a");
+        var secondNetworkId = NetworkName.Hash("dht-network-b");
+        var config = new Config { NetworkName = "dht-network-test", UdpPort = 0, DhtTimeoutMs = 250 };
+
+        var firstDht = new P2pVpnDht.Dht.KademliaEngine(
+            firstNodeId, firstNetworkId, firstTransport, config, NullLogger.Instance);
+        var secondDht = new P2pVpnDht.Dht.KademliaEngine(
+            secondNodeId, secondNetworkId, secondTransport, config, NullLogger.Instance);
+
+        firstTransport.StartReceive((remote, packet) =>
+        {
+            if (packet.Length > 1 && packet[0] == Constants.MsgDht)
+                return new ValueTask(firstDht.HandleMessageAsync(remote, packet[1..]));
+
+            return ValueTask.CompletedTask;
+        }, timeout.Token);
+
+        secondTransport.StartReceive((remote, packet) =>
+        {
+            if (packet.Length > 1 && packet[0] == Constants.MsgDht)
+                return new ValueTask(secondDht.HandleMessageAsync(remote, packet[1..]));
+
+            return ValueTask.CompletedTask;
+        }, timeout.Token);
+
+        await secondDht.BootstrapAsync(
+            new IPEndPoint(IPAddress.Loopback, firstTransport.LocalPort),
+            timeout.Token);
+
+        Assert.Empty(firstDht.GetKnownPeers());
+        Assert.Empty(secondDht.GetKnownPeers());
     }
 }

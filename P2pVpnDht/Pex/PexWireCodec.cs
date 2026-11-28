@@ -8,21 +8,26 @@ namespace P2pVpnDht.Pex;
 
 /// <summary>
 /// Strict codec for peer-exchange payloads.
-/// Payload: [count:2 BE][nodeId:32][address:16][port:2 BE][lastSeen:4 BE][keyFlag:1][publicKey:64?].
+/// Payload: [networkId:32][count:2 BE][nodeId:32][address:16][port:2 BE][lastSeen:4 BE][keyFlag:1][publicKey:64?].
 /// IPv4 endpoints use the IPv4-mapped IPv6 representation in the 16-byte address field.
 /// </summary>
 public static class PexWireCodec
 {
-    public const int HeaderLength = 2;
+    public const int NetworkIdLength = 32;
+    public const int CountLength = 2;
+    public const int HeaderLength = NetworkIdLength + CountLength;
     public const int NodeIdLength = 32;
     public const int AddressLength = 16;
     public const int FixedEntryLength = NodeIdLength + AddressLength + 2 + 4 + 1;
     public const int PublicKeyLength = 64;
     public const int MaxPeerEntries = 512;
 
-    public static byte[] SerializePeerList(IReadOnlyList<NodeRecord> peers)
+    public static byte[] SerializePeerList(IReadOnlyList<NodeRecord> peers, byte[] networkId)
     {
         ArgumentNullException.ThrowIfNull(peers);
+        ArgumentNullException.ThrowIfNull(networkId);
+        if (networkId.Length != NetworkIdLength || IsZeroNetworkId(networkId))
+            throw new ArgumentException("NetworkId must be a non-zero 32-byte SHA-256 digest.", nameof(networkId));
 
         var validPeers = peers
             .Where(IsSerializable)
@@ -33,7 +38,8 @@ public static class PexWireCodec
             FixedEntryLength + (IsValidPublicKey(peer) ? PublicKeyLength : 0));
 
         var payload = new byte[payloadLength];
-        BinaryPrimitives.WriteUInt16BigEndian(payload, (ushort)validPeers.Length);
+        networkId.CopyTo(payload, 0);
+        BinaryPrimitives.WriteUInt16BigEndian(payload.AsSpan(NetworkIdLength, CountLength), (ushort)validPeers.Length);
 
         var offset = HeaderLength;
         foreach (var peer in validPeers)
@@ -67,14 +73,24 @@ public static class PexWireCodec
         return payload;
     }
 
-    public static bool TryDeserializePeerList(ReadOnlySpan<byte> payload, out IReadOnlyList<NodeRecord> peers)
+    public static bool TryDeserializePeerList(
+        ReadOnlySpan<byte> payload,
+        ReadOnlySpan<byte> expectedNetworkId,
+        out IReadOnlyList<NodeRecord> peers)
     {
         peers = Array.Empty<NodeRecord>();
 
-        if (payload.Length < HeaderLength)
+        if (expectedNetworkId.Length != NetworkIdLength ||
+            IsZeroNetworkId(expectedNetworkId) ||
+            payload.Length < HeaderLength)
+        {
+            return false;
+        }
+
+        if (!CryptographicOperations.FixedTimeEquals(payload[..NetworkIdLength], expectedNetworkId))
             return false;
 
-        var count = BinaryPrimitives.ReadUInt16BigEndian(payload);
+        var count = BinaryPrimitives.ReadUInt16BigEndian(payload.Slice(NetworkIdLength, CountLength));
         if (count > MaxPeerEntries)
             return false;
 
@@ -183,6 +199,17 @@ public static class PexWireCodec
     {
         var address = new IPAddress(bytes);
         return address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address;
+    }
+
+    private static bool IsZeroNetworkId(ReadOnlySpan<byte> networkId)
+    {
+        foreach (var value in networkId)
+        {
+            if (value != 0)
+                return false;
+        }
+
+        return true;
     }
 
     private static bool IsZeroNodeId(ReadOnlySpan<byte> nodeId)

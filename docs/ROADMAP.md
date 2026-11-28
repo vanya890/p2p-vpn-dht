@@ -6,7 +6,7 @@
 
 ## Implementation status — 2026-11-28
 
-PR #4 completes the first protocol-correctness slice. The latest Windows CI run passed the .NET 8 Release build, all 62 xUnit tests, and the React/Vite production build. The follow-up PEX endpoint-refresh regression test is being added in this PR and will be included in the next CI result.
+PR #4 completed the first protocol-correctness slice (63/63 xUnit tests). PR #5 completed the per-peer handshake lifecycle work (64/64 xUnit tests). Both changes passed Windows CI with a .NET 8 Release build and React/Vite production build.
 
 ### Completed in PR #4
 - [x] Add a strict big-endian DHT node-list codec with exact-length validation and IPv4-mapped IPv6 support.
@@ -29,10 +29,20 @@ PR #4 completes the first protocol-correctness slice. The latest Windows CI run 
 
 These changes repair request lifecycle and identity bookkeeping only. They do not authenticate the ephemeral ECDH exchange.
 
+### Network partitioning implemented in PR #6
+- [x] Derive a public 32-byte NetworkId from the exact configured network-name bytes.
+- [x] Include NetworkId in DHT requests/responses and reject foreign-network packets before routing-table updates.
+- [x] Include NetworkId in PEX announcements and reject foreign-network peer records before discovery callbacks.
+- [x] Remove unreachable bootstrap placeholders when a foreign-network peer does not answer the scoped PING.
+- [x] Add a real UDP-level DHT regression test and PEX codec/manager regression test for cross-network isolation.
+
+NetworkId is a public partition identifier, not authentication. A participant who knows the name can still join or spoof messages. Stable virtual IP assignment and authenticated membership remain open.
+
 ### Remaining release blockers
 - [ ] Replace the unauthenticated custom ECDH exchange with a reviewed authenticated handshake bound to stable node identity and network membership.
 - [ ] Define deterministic, network-scoped virtual IP assignment and enforce source/destination membership before TUN injection.
-- [ ] Scope and authenticate DHT/PEX records by a cryptographic network identifier.
+- [x] Scope DHT/PEX discovery records by a deterministic NetworkId (PR #6).
+- [ ] Authenticate network membership and bind DHT/PEX/handshakes to stable identities and network authorization.
 - [ ] Replace the current non-compliant STUN and ad-hoc hole-punching code with a complete direct-connectivity candidate/check state machine. Do not add a relay data path.
 - [ ] Add independent-client tests that assert remote TUN packet delivery and validate direct connectivity across distinct Internet/NAT topologies.
 - [ ] Replace the default public HMAC invite key with high-entropy per-network secrets and authenticated identity binding.

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Net;
+using System.Security.Cryptography;
 using System.Threading;
 using System.IO;
 using Microsoft.Extensions.Logging;
@@ -16,6 +17,7 @@ namespace P2pVpnDht.Dht;
 public sealed class KademliaEngine
 {
     private readonly byte[] _nodeId;
+    private readonly byte[] _networkId;
     private readonly UdpTransport _transport;
     private readonly Config _config;
     private readonly ILogger _logger;
@@ -31,10 +33,20 @@ public sealed class KademliaEngine
     private const byte MsgNodes = 0x04;
 
     private const int MaxMessagesPerPeerPerSecond = 100;
+    private const int NetworkIdLength = 32;
+    private const int InnerHeaderLength = 1 + 16 + 32 + NetworkIdLength;
 
-    public KademliaEngine(byte[] nodeId, UdpTransport transport, Config config, ILogger logger)
+    public KademliaEngine(byte[] nodeId, byte[] networkId, UdpTransport transport, Config config, ILogger logger)
     {
-        _nodeId = nodeId;
+        ArgumentNullException.ThrowIfNull(nodeId);
+        ArgumentNullException.ThrowIfNull(networkId);
+        if (nodeId.Length != 32)
+            throw new ArgumentException("NodeID must be exactly 32 bytes.", nameof(nodeId));
+        if (networkId.Length != NetworkIdLength || networkId.All(value => value == 0))
+            throw new ArgumentException("NetworkId must be a non-zero 32-byte SHA-256 digest.", nameof(networkId));
+
+        _nodeId = nodeId.ToArray();
+        _networkId = networkId.ToArray();
         _transport = transport;
         _config = config;
         _logger = logger;
@@ -50,11 +62,26 @@ public sealed class KademliaEngine
         var record = new NodeRecord { NodeId = new byte[32], Endpoint = bootstrap };
         _table.AddOrUpdate(record);
 
-        var pong = await SendPingAsync(bootstrap, ct);
+        byte[]? pong;
+        try
+        {
+            pong = await SendPingAsync(bootstrap, ct);
+        }
+        catch
+        {
+            _table.RemoveZeroIdAtEndpoint(bootstrap);
+            throw;
+        }
+
         if (pong != null)
         {
             _logger.LogInformation("Bootstrap peer responded: {Peer}", bootstrap);
             await SendFindNodeAsync(bootstrap, _nodeId, ct);
+        }
+        else
+        {
+            // A peer from another NetworkId deliberately ignores this PING.
+            _table.RemoveZeroIdAtEndpoint(bootstrap);
         }
     }
 
@@ -65,7 +92,16 @@ public sealed class KademliaEngine
 
     public async Task HandleMessageAsync(IPEndPoint remote, byte[] payload)
     {
-        if (payload.Length < 49) return;
+        if (payload.Length < InnerHeaderLength)
+            return;
+
+        // A public partition identifier, not an authentication credential.
+        // Reject foreign networks before learning their sender identity.
+        if (!CryptographicOperations.FixedTimeEquals(payload.AsSpan(49, NetworkIdLength), _networkId))
+        {
+            _logger.LogDebug("Ignored DHT message from another network at {Remote}", remote);
+            return;
+        }
 
         if (IsPeerRateLimited(remote))
         {
@@ -114,13 +150,13 @@ public sealed class KademliaEngine
                 await HandlePingAsync(remote, txid);
                 break;
             case MsgPong:
-                HandlePong(txid, payload[49..]);
+                HandlePong(txid, payload[InnerHeaderLength..]);
                 break;
             case MsgFindNode:
-                await HandleFindNodeAsync(remote, txid, payload[49..]);
+                await HandleFindNodeAsync(remote, txid, payload[InnerHeaderLength..]);
                 break;
             case MsgNodes:
-                HandleNodes(txid, payload[49..]);
+                HandleNodes(txid, payload[InnerHeaderLength..]);
                 break;
         }
     }
@@ -301,16 +337,16 @@ public sealed class KademliaEngine
         }
     }
 
-    private static byte[] BuildMessage(byte msgType, ReadOnlyMemory<byte> txid, byte[] senderNodeId, ReadOnlyMemory<byte> payload)
+    private byte[] BuildMessage(byte msgType, ReadOnlyMemory<byte> txid, byte[] senderNodeId, ReadOnlyMemory<byte> payload)
     {
-        // Every DHT datagram must first pass Node's outer message dispatcher.
-        // The inner DHT operation code follows as a separate byte.
-        var result = new byte[1 + 1 + 16 + 32 + payload.Length];
+        // [outer type][operation][txid][sender NodeID][NetworkId][payload].
+        var result = new byte[1 + InnerHeaderLength + payload.Length];
         result[0] = Constants.MsgDht;
         result[1] = msgType;
         txid.CopyTo(result.AsMemory(2));
         senderNodeId.CopyTo(result.AsMemory(18));
-        payload.CopyTo(result.AsMemory(50));
+        _networkId.CopyTo(result.AsMemory(50));
+        payload.CopyTo(result.AsMemory(50 + NetworkIdLength));
         return result;
     }
 }
